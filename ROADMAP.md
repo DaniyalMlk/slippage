@@ -1349,3 +1349,20 @@ could charge such a venue at only one of its rates.
       named with their file
 - [x] The last fee line removed from the known gaps
 
+## Phase 34 — A bar's published VWAP
+
+Every volume-weighted figure was built from the typical price, even where the
+venue publishes the real interval VWAP, so the ex-own benchmark's notional was
+always an estimate.
+
+- [x] `Bar.vwap`, optional, refused outside the bar's range or on a bar that
+      traded nothing, and `Bar.average_price` choosing it over the typical price
+- [x] Bar notional, interval VWAP and the ex-own correction reading it, bar by
+      bar, so a window can mix published and estimated bars; TWAP left alone
+- [x] An optional `vwap` column in the bars file, written only when some bar
+      has one so existing files round-trip unchanged
+- [x] A fixture built from prints, on which the ex-own benchmark recovers the
+      other participants' VWAP exactly with published figures and misses by
+      0.38 without them
+- [x] The known-gaps line about bars carrying no VWAP removed
+
