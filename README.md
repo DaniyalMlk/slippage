@@ -158,6 +158,22 @@ outliers at a modified z-score of 3.5:
   ...
 ```
 
+Where fees differ by venue, `--fee-schedule` takes a JSON file instead of the
+flat rate, and each fill is charged at the rate of the venue it traded on (the
+optional `venue` column of the fills file):
+
+```json
+{"venues": {"XNAS": 0.0030, "ARCX": 0.0025}, "default": 0.0020}
+```
+
+A fill at a venue the schedule does not list is charged the `default`, and
+without one it is refused with the order, the fill and the venue named. Treating
+it as free instead would let one misspelt venue in a fills file take that
+venue's fees out of the book and make the report look cheaper rather than
+wrong. The two fee options are exclusive: a broker commission on top of venue
+fees belongs on each fill's `commission`. In Python the same thing is
+`build_report(orders, bars, fee_schedule=FeeSchedule({...}, default=...))`.
+
 ```bash
 slippage schedule --quantity 1000000 --horizon 5 --periods 5 --volatility 0.95 \
     --gamma 2.5e-7 --eta 2.5e-6 --epsilon 0.0625 --risk-aversion 1e-6 \
@@ -1730,9 +1746,9 @@ fails, and so does a line that stops being here.
 - **One currency.** Neither `Order` nor `Fill` carries a currency and
   `build_report` takes no rates, so a book spanning two of them cannot be
   aggregated.
-- **A fee schedule is one number.** `build_report` takes a single
-  `fees_per_share` for the whole book, although a `Fill` records which venue it
-  happened on, so per-venue and tiered fees cannot be expressed.
+- **Fees do not tier with volume.** A `FeeSchedule` holds one per-share rate
+  per venue, so a venue whose rate falls as the month's traded volume rises
+  can only be charged at one of its tiers.
 - **No quote or tick data.** All three spread estimators read bars, so a quoted
   spread cannot be used even where it is available.
 - **Fill probability is a barrier model, not a queue.** `Placement` carries no

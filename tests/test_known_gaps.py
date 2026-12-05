@@ -148,12 +148,13 @@ def there_is_one_currency() -> None:
     assert not {name for name in report_parameters if "rate" in name or "curren" in name}
 
 
-def a_fee_schedule_is_one_number() -> None:
-    """A fill knows its venue; the fee applied to it does not."""
-    assert "venue" in field_names(Fill)
-    fees = inspect.signature(build_report).parameters["fees_per_share"]
-    assert fees.annotation == "float"
-    assert fees.default == 0.0
+def fees_do_not_tier_with_volume() -> None:
+    """A venue carries one rate, whatever the book traded there."""
+    assert field_names(slippage.FeeSchedule) == frozenset({"venues", "default"})
+    schedule = slippage.FeeSchedule({"XNAS": 0.003})
+    assert schedule.venues["XNAS"] == 0.003
+    per_share = inspect.signature(slippage.FeeSchedule.per_share).parameters
+    assert set(per_share) == {"self", "venue"}
 
 
 def there_is_no_quote_or_tick_data() -> None:
@@ -185,7 +186,7 @@ GAPS: tuple[tuple[str, Callable[[], None]], ...] = (
     ("A bar carries no VWAP.", a_bar_carries_no_vwap),
     ("There is no auction price.", there_is_no_auction_price),
     ("One currency.", there_is_one_currency),
-    ("A fee schedule is one number.", a_fee_schedule_is_one_number),
+    ("Fees do not tier with volume.", fees_do_not_tier_with_volume),
     ("No quote or tick data.", there_is_no_quote_or_tick_data),
     (
         "Fill probability is a barrier model, not a queue.",

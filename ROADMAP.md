@@ -1314,3 +1314,21 @@ has either.
 - [x] Five ways of breaking it confirmed to fail first; a private class in a
       signature and an equal but distinct `FloatArray` at the root are caught
       by this check alone
+
+## Phase 32 — Fees by venue
+
+A fill records the venue it traded on, and the report charged every share in
+the book one rate. A book that crossed on one exchange and rested on another
+paid two different fees and could only be charged one of them.
+
+- [x] `FeeSchedule`: a per-share rate for each venue, with an optional default
+      for fills that name no venue or one the schedule does not list
+- [x] A fill the schedule cannot price refused with the order, the fill and the
+      venue named, rather than charged nothing
+- [x] `build_report(fee_schedule=...)`, exclusive with `fees_per_share`, and
+      shown to reproduce the flat rate exactly when every venue charges it
+- [x] `load_fee_schedule` and `slippage tca --fee-schedule`, refusing an
+      unknown key so a misspelt `default` cannot silently go missing
+- [x] The known-gaps line about a one-number fee schedule narrowed to what is
+      still absent: tiers
+
