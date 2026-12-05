@@ -189,7 +189,16 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help='a JSON file of per-share fees by venue, {"venues": {...}, "default": ...}; '
-        "each fill is charged at the rate of the venue it traded on",
+        "each fill is charged at the rate of the venue it traded on, and a venue with "
+        '"tiers" at the tier its volume reached',
+    )
+    tca.add_argument(
+        "--fee-volume",
+        action="append",
+        default=None,
+        metavar="VENUE=SHARES",
+        help="the billing period's shares at a tiered venue, when the book is not the whole "
+        "period; repeat for each tiered venue. Without it the book's own shares decide the tier",
     )
     tca.add_argument(
         "--delay-basis",
@@ -973,15 +982,32 @@ def _print_vwap_contamination(report: TcaReport, out: TextIO) -> None:
             )
 
 
+def _venue_volumes(pairs: list[str]) -> dict[str, float]:
+    volumes: dict[str, float] = {}
+    for pair in pairs:
+        venue, sep, shares = pair.partition("=")
+        if not sep or not venue:
+            raise ValidationError(f"--fee-volume takes VENUE=SHARES, got {pair!r}")
+        if venue in volumes:
+            raise ValidationError(f"--fee-volume names {venue!r} twice")
+        try:
+            volumes[venue] = float(shares)
+        except ValueError:
+            raise ValidationError(f"--fee-volume {pair!r}: {shares!r} is not a number") from None
+    return volumes
+
+
 def _run_tca(args: argparse.Namespace, out: TextIO) -> None:
     orders = load_orders(args.orders, args.fills)
     bars = load_bars(args.bars)
     schedule = None if args.fee_schedule is None else load_fee_schedule(args.fee_schedule)
+    volumes = None if args.fee_volume is None else _venue_volumes(args.fee_volume)
     report = build_report(
         orders,
         bars,
         fees_per_share=args.fees_per_share,
         fee_schedule=schedule,
+        fee_volumes=volumes,
         delay_basis=DelayBasis(args.delay_basis),
     )
     if args.json:

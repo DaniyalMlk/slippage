@@ -103,7 +103,7 @@ from .execution import (
     schedule_moments,
     trajectory_from_trades,
 )
-from .fees import FeeSchedule
+from .fees import FeeSchedule, Tier, billing_volumes
 from .impact import (
     ImpactModel,
     LinearImpact,
@@ -381,6 +381,7 @@ __all__ = [
     "StaticSchedule",
     "SyntheticBook",
     "TcaReport",
+    "Tier",
     "TrackingFrontierPoint",
     "TrackingMoments",
     "TrackingProblem",
@@ -401,6 +402,7 @@ __all__ = [
     "basket_moments",
     "basket_trajectory",
     "benchmark_price",
+    "billing_volumes",
     "break_even_at_horizon",
     "break_even_at_participation",
     "break_even_continuum",

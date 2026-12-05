@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from slippage import FeeSchedule, load_fee_schedule
+from slippage import FeeSchedule, Tier, billing_volumes, load_fee_schedule
 from slippage.cli import main
 from slippage.exceptions import ValidationError
 from slippage.io import InputError, load_orders
@@ -217,7 +217,9 @@ class TestLoading:
             load_fee_schedule(path)
 
 
-class TestCommand:
+class CommandFiles:
+    """A sample book whose fills rotate across three venues, and a runner."""
+
     @pytest.fixture(scope="class")
     @classmethod
     def files(cls, tmp_path_factory: pytest.TempPathFactory) -> Path:
@@ -248,6 +250,8 @@ class TestCommand:
         )  # fmt: skip
         return code, out.getvalue()
 
+
+class TestCommand(CommandFiles):
     def test_the_schedule_reaches_the_report(self, files: Path) -> None:
         code, text = self.tca(files, "--fee-schedule", str(files / "fees.json"))
         assert code == 0
@@ -276,3 +280,255 @@ class TestCommand:
             self.tca(files, "--fees-per-share", "0.001", "--fee-schedule", str(files / "fees.json"))
         assert caught.value.code == 2
         assert "not allowed with" in capsys.readouterr().err
+
+
+TIERS = (Tier(0, 0.0030), Tier(1_000, 0.0020), Tier(5_000, 0.0010))
+
+
+class TestTiers:
+    @pytest.mark.parametrize(
+        ("volume", "rate"),
+        [
+            (0.0, 0.0030),
+            (999.0, 0.0030),
+            (1_000.0, 0.0020),
+            (4_999.5, 0.0020),
+            (5_000.0, 0.0010),
+            (1e12, 0.0010),
+        ],
+    )
+    def test_the_rate_is_the_tier_the_volume_reached(self, volume: float, rate: float) -> None:
+        schedule = FeeSchedule({}, tiers={"XNAS": TIERS})
+        assert schedule.per_share("XNAS", volume) == rate
+
+    def test_the_tier_applies_to_every_share_and_not_only_those_above_it(self) -> None:
+        # Exchange tiers are not marginal, so one more share can lower the bill.
+        schedule = FeeSchedule({}, tiers={"XNAS": TIERS})
+        below = 999 * schedule.per_share("XNAS", 999)
+        above = 1_000 * schedule.per_share("XNAS", 1_000)
+        assert above < below
+        assert below == pytest.approx(2.997)
+        assert above == pytest.approx(2.0)
+
+    def test_a_tiered_venue_will_not_be_priced_without_its_volume(self) -> None:
+        schedule = FeeSchedule({}, tiers={"XNAS": TIERS})
+        with pytest.raises(ValidationError, match=r"tiered.*needs the volume"):
+            schedule.per_share("XNAS")
+
+    @pytest.mark.parametrize("volume", [-1.0, math.nan, math.inf])
+    def test_a_volume_must_be_a_finite_share_count(self, volume: float) -> None:
+        schedule = FeeSchedule({}, tiers={"XNAS": TIERS})
+        with pytest.raises(ValidationError, match="finite non-negative share count"):
+            schedule.per_share("XNAS", volume)
+
+    def test_flat_and_tiered_venues_live_side_by_side(self) -> None:
+        schedule = FeeSchedule({"ARCX": 0.0025}, default=0.004, tiers={"XNAS": TIERS})
+        assert schedule.tiered
+        assert schedule.per_share("ARCX", 10_000) == 0.0025
+        assert schedule.per_share("EDGX") == 0.004
+        assert not FeeSchedule({"ARCX": 0.0025}).tiered
+
+    def test_a_venue_cannot_be_both_flat_and_tiered(self) -> None:
+        with pytest.raises(ValidationError, match="both a flat fee and tiers"):
+            FeeSchedule({"XNAS": 0.003}, tiers={"XNAS": TIERS})
+
+    @pytest.mark.parametrize(
+        ("steps", "message"),
+        [
+            ((), "empty"),
+            ((Tier(100, 0.003),), "start at 0 shares"),
+            ((Tier(0, 0.003), Tier(0, 0.002)), "strictly increase"),
+            ((Tier(0, 0.003), Tier(500, 0.002), Tier(400, 0.001)), "strictly increase"),
+            (((0, 0.003),), "must be Tier"),
+            ("tiers", "sequence of Tier"),
+        ],
+    )
+    def test_malformed_tiers_are_refused_and_named(self, steps: object, message: str) -> None:
+        with pytest.raises(ValidationError, match=message) as caught:
+            FeeSchedule({}, tiers={"XNAS": steps})  # type: ignore[dict-item]
+        assert "'XNAS'" in str(caught.value)
+
+    @pytest.mark.parametrize(
+        ("threshold", "rate", "message"),
+        [
+            (-1, 0.003, "threshold"),
+            (math.inf, 0.003, "threshold"),
+            (True, 0.003, "threshold"),
+            (0, -0.001, "tier's fee"),
+            (0, math.nan, "tier's fee"),
+        ],
+    )
+    def test_a_tier_checks_its_own_numbers(
+        self, threshold: float, rate: float, message: str
+    ) -> None:
+        with pytest.raises(ValidationError, match=message):
+            Tier(threshold, rate)
+
+    def test_tiers_take_part_in_equality_and_hashing(self) -> None:
+        a = FeeSchedule({}, tiers={"XNAS": TIERS})
+        b = FeeSchedule({}, tiers={"XNAS": list(TIERS)})
+        assert a == b
+        assert hash(a) == hash(b)
+        assert a != FeeSchedule({}, tiers={"XNAS": TIERS[:2]})
+
+
+class TestBillingVolumes:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def schedule(cls) -> FeeSchedule:
+        return FeeSchedule({"ARCX": 0.0025, "BATS": 0.0010}, tiers={"XNAS": TIERS})
+
+    def test_the_book_is_the_period_unless_told_otherwise(
+        self, schedule: FeeSchedule, routed: dict[str, Order]
+    ) -> None:
+        traded = sum(f.quantity for o in routed.values() for f in o.fills if f.venue == "XNAS")
+        assert billing_volumes(schedule, routed.values()) == {"XNAS": traded}
+        assert schedule.venue_volumes(routed.values()) == {"XNAS": traded}
+
+    def test_a_supplied_volume_replaces_the_books(
+        self, schedule: FeeSchedule, routed: dict[str, Order]
+    ) -> None:
+        assert billing_volumes(schedule, routed.values(), {"XNAS": 1e9}) == {"XNAS": 1e9}
+
+    def test_a_period_cannot_have_traded_less_than_the_book(
+        self, schedule: FeeSchedule, routed: dict[str, Order]
+    ) -> None:
+        with pytest.raises(ValidationError, match="includes the book"):
+            billing_volumes(schedule, routed.values(), {"XNAS": 1.0})
+
+    @pytest.mark.parametrize(
+        ("supplied", "message"),
+        [
+            ({}, "no volume was given.*'XNAS'"),
+            ({"XNAS": 1e9, "ARCX": 1e9}, r"\['ARCX'\].*not tiered"),
+            ({"XNAS": math.nan}, "finite number"),
+            ({"XNAS": "lots"}, "finite number"),
+        ],
+    )
+    def test_supplied_volumes_must_name_exactly_the_tiered_venues(
+        self,
+        schedule: FeeSchedule,
+        routed: dict[str, Order],
+        supplied: dict[str, float],
+        message: str,
+    ) -> None:
+        with pytest.raises(ValidationError, match=message):
+            billing_volumes(schedule, routed.values(), supplied)
+
+
+class TestTieredReport:
+    def test_the_books_volume_picks_one_tier_for_every_xnas_share(
+        self, book: SyntheticBook, routed: dict[str, Order]
+    ) -> None:
+        schedule = FeeSchedule({"ARCX": 0.0025, "BATS": 0.0010}, tiers={"XNAS": TIERS})
+        traded = schedule.venue_volumes(routed.values())["XNAS"]
+        rate = schedule.per_share("XNAS", traded)
+        flat = FeeSchedule({"ARCX": 0.0025, "BATS": 0.0010, "XNAS": rate})
+        tiered = build_report(routed, book.bars, fee_schedule=schedule)
+        equivalent = build_report(routed, book.bars, fee_schedule=flat)
+        for a, b in zip(tiered.orders, equivalent.orders, strict=True):
+            assert a.shortfall.fees == b.shortfall.fees
+
+    def test_a_larger_billing_period_reaches_a_cheaper_tier(
+        self, book: SyntheticBook, routed: dict[str, Order]
+    ) -> None:
+        schedule = FeeSchedule({"ARCX": 0.0025, "BATS": 0.0010}, tiers={"XNAS": TIERS})
+        traded = schedule.venue_volumes(routed.values())["XNAS"]
+        assert traded > 5_000
+        # Pin the book to the top tier by its own volume, then claim a period
+        # whose volume sits in the bottom tier: refused, since it is too small.
+        with pytest.raises(ValidationError, match="includes the book"):
+            build_report(routed, book.bars, fee_schedule=schedule, fee_volumes={"XNAS": 999})
+        dear = FeeSchedule(
+            {"ARCX": 0.0025, "BATS": 0.0010},
+            tiers={"XNAS": (Tier(0, 0.003), Tier(10 * traded, 0.001))},
+        )
+        alone = build_report(routed, book.bars, fee_schedule=dear).total()
+        period = build_report(
+            routed, book.bars, fee_schedule=dear, fee_volumes={"XNAS": 10 * traded}
+        ).total()
+        assert alone.total - period.total == pytest.approx(0.002 * traded)
+
+    def test_volumes_without_a_schedule_are_refused(self, book: SyntheticBook) -> None:
+        with pytest.raises(ValidationError, match="only through a fee_schedule"):
+            build_report(book.orders, book.bars, fee_volumes={"XNAS": 1.0})
+
+
+class TestTieredLoading:
+    def test_tiers_round_trip(self, tmp_path: Path) -> None:
+        path = tmp_path / "fees.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "venues": {"ARCX": 0.0025},
+                    "tiers": {"XNAS": [[0, 0.003], [1000, 0.002], [5000, 0.001]]},
+                }
+            )
+        )
+        assert load_fee_schedule(path) == FeeSchedule({"ARCX": 0.0025}, tiers={"XNAS": TIERS})
+
+    @pytest.mark.parametrize(
+        ("tiers", "message"),
+        [
+            ([], "'tiers' must be an object"),
+            ({"XNAS": 0.003}, "must be a list"),
+            ({"XNAS": [[0, 0.003, 1]]}, r"\[threshold, rate\] pair"),
+            ({"XNAS": [[10, 0.003]]}, "start at 0 shares"),
+        ],
+    )
+    def test_bad_tiers_name_the_file(self, tmp_path: Path, tiers: object, message: str) -> None:
+        path = tmp_path / "fees.json"
+        path.write_text(json.dumps({"tiers": tiers}))
+        with pytest.raises(InputError, match=message) as caught:
+            load_fee_schedule(path)
+        assert "fees.json" in str(caught.value)
+
+
+class TestTieredCommand(CommandFiles):
+    def test_a_period_volume_on_the_command_line_moves_the_fees(self, files: Path) -> None:
+        (files / "tiered.json").write_text(
+            json.dumps(
+                {
+                    "venues": {"ARCX": 0.0025, "BATS": 0.0010},
+                    "tiers": {"XNAS": [[0, 0.003], [1e12, 0.0]]},
+                }
+            )
+        )
+        schedule = ["--fee-schedule", str(files / "tiered.json")]
+        code, alone = self.tca(files, *schedule)
+        assert code == 0
+        code, period = self.tca(files, *schedule, "--fee-volume", "XNAS=1e12")
+        assert code == 0
+        book = load_orders(files / "orders.csv", files / "fills.csv")
+        xnas = sum(f.quantity for o in book.values() for f in o.fills if f.venue == "XNAS")
+        assert xnas > 0
+        drop = sum(r["components"]["fees"] for r in json.loads(alone)["orders"]) - sum(
+            r["components"]["fees"] for r in json.loads(period)["orders"]
+        )
+        assert drop == pytest.approx(0.003 * xnas, rel=1e-12)
+
+    @pytest.mark.parametrize(
+        ("argument", "message"),
+        [("XNAS", "VENUE=SHARES"), ("XNAS=lots", "not a number"), ("=5", "VENUE=SHARES")],
+    )
+    def test_a_malformed_volume_is_a_message(
+        self, files: Path, capsys: pytest.CaptureFixture[str], argument: str, message: str
+    ) -> None:
+        code, _ = self.tca(
+            files, "--fee-schedule", str(files / "fees.json"), "--fee-volume", argument
+        )
+        assert code != 0
+        err = capsys.readouterr().err
+        assert message in err
+        assert "Traceback" not in err
+
+    def test_a_venue_given_twice_is_refused(
+        self, files: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        code, _ = self.tca(
+            files,
+            "--fee-schedule", str(files / "fees.json"),
+            "--fee-volume", "XNAS=1", "--fee-volume", "XNAS=2",
+        )  # fmt: skip
+        assert code != 0
+        assert "twice" in capsys.readouterr().err
