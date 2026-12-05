@@ -148,15 +148,6 @@ def there_is_one_currency() -> None:
     assert not {name for name in report_parameters if "rate" in name or "curren" in name}
 
 
-def fees_do_not_tier_with_volume() -> None:
-    """A venue carries one rate, whatever the book traded there."""
-    assert field_names(slippage.FeeSchedule) == frozenset({"venues", "default"})
-    schedule = slippage.FeeSchedule({"XNAS": 0.003})
-    assert schedule.venues["XNAS"] == 0.003
-    per_share = inspect.signature(slippage.FeeSchedule.per_share).parameters
-    assert set(per_share) == {"self", "venue"}
-
-
 def there_is_no_quote_or_tick_data() -> None:
     """Every estimator reads bars, so a quoted spread has nowhere to go."""
     assert {member.name for member in slippage.Estimator} == {
@@ -186,7 +177,6 @@ GAPS: tuple[tuple[str, Callable[[], None]], ...] = (
     ("A bar carries no VWAP.", a_bar_carries_no_vwap),
     ("There is no auction price.", there_is_no_auction_price),
     ("One currency.", there_is_one_currency),
-    ("Fees do not tier with volume.", fees_do_not_tier_with_volume),
     ("No quote or tick data.", there_is_no_quote_or_tick_data),
     (
         "Fill probability is a barrier model, not a queue.",

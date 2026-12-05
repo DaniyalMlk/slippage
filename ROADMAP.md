@@ -1332,3 +1332,20 @@ paid two different fees and could only be charged one of them.
 - [x] The known-gaps line about a one-number fee schedule narrowed to what is
       still absent: tiers
 
+## Phase 33 — Fee tiers
+
+A venue's fee usually falls as the member's volume there rises, and phase 32
+could charge such a venue at only one of its rates.
+
+- [x] `Tier(threshold, per_share)` and `FeeSchedule(tiers=...)`, a venue being
+      flat or tiered and never both
+- [x] The tier read as an exchange reads it: the volume reached sets one rate for
+      every share, so crossing a threshold can lower the bill, and a test that
+      says so
+- [x] The book's own shares as the volume by default, and `fee_volumes` /
+      `--fee-volume VENUE=SHARES` for a billing period larger than the book,
+      refused when smaller than what the book itself traded there
+- [x] Tiers in the JSON schedule as `[threshold, rate]` pairs, malformed ones
+      named with their file
+- [x] The last fee line removed from the known gaps
+

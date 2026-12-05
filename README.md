@@ -170,9 +170,16 @@ A fill at a venue the schedule does not list is charged the `default`, and
 without one it is refused with the order, the fill and the venue named. Treating
 it as free instead would let one misspelt venue in a fills file take that
 venue's fees out of the book and make the report look cheaper rather than
-wrong. The two fee options are exclusive: a broker commission on top of venue
-fees belongs on each fill's `commission`. In Python the same thing is
-`build_report(orders, bars, fee_schedule=FeeSchedule({...}, default=...))`.
+wrong. A venue whose rate falls as volume rises goes under `"tiers"` as
+`[threshold, rate]` pairs, `"XNAS": [[0, 0.0030], [1000000, 0.0020]]`. As on
+an exchange, the tier is not marginal: the volume reached decides one rate for
+every share traded there, so one more share across a threshold can lower the
+bill. That volume is the book's own shares at the venue, unless
+`--fee-volume XNAS=SHARES` gives the billing period's, which may not be less
+than what the book itself traded there. The two fee options are exclusive: a
+broker commission on top of venue fees belongs on each fill's `commission`. In Python the same thing is
+`build_report(orders, bars, fee_schedule=FeeSchedule({...}, default=..., tiers=...))`,
+with `Tier(threshold, per_share)` steps and `fee_volumes=` for the period.
 
 ```bash
 slippage schedule --quantity 1000000 --horizon 5 --periods 5 --volatility 0.95 \
@@ -1746,9 +1753,6 @@ fails, and so does a line that stops being here.
 - **One currency.** Neither `Order` nor `Fill` carries a currency and
   `build_report` takes no rates, so a book spanning two of them cannot be
   aggregated.
-- **Fees do not tier with volume.** A `FeeSchedule` holds one per-share rate
-  per venue, so a venue whose rate falls as the month's traded volume rises
-  can only be charged at one of its tiers.
 - **No quote or tick data.** All three spread estimators read bars, so a quoted
   spread cannot be used even where it is available.
 - **Fill probability is a barrier model, not a queue.** `Placement` carries no
