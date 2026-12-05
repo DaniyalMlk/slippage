@@ -70,7 +70,7 @@ from .capacity import (
 from .exceptions import SlippageError, ValidationError
 from .execution import ExecutionProblem, efficient_frontier, optimal_trajectory
 from .impact import ImpactModel, LinearImpact, PowerLawImpact
-from .io import load_bars, load_orders, write_bars, write_orders
+from .io import load_bars, load_fee_schedule, load_orders, write_bars, write_orders
 from .placement import (
     Outcome,
     Placement,
@@ -177,11 +177,19 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
         help="price and volume bars, which supply the arrival and closing marks",
     )
-    tca.add_argument(
+    fees = tca.add_mutually_exclusive_group()
+    fees.add_argument(
         "--fees-per-share",
         type=float,
         default=0.0,
         help="commission and exchange fees, charged on executed shares",
+    )
+    fees.add_argument(
+        "--fee-schedule",
+        type=Path,
+        default=None,
+        help='a JSON file of per-share fees by venue, {"venues": {...}, "default": ...}; '
+        "each fill is charged at the rate of the venue it traded on",
     )
     tca.add_argument(
         "--delay-basis",
@@ -968,8 +976,13 @@ def _print_vwap_contamination(report: TcaReport, out: TextIO) -> None:
 def _run_tca(args: argparse.Namespace, out: TextIO) -> None:
     orders = load_orders(args.orders, args.fills)
     bars = load_bars(args.bars)
+    schedule = None if args.fee_schedule is None else load_fee_schedule(args.fee_schedule)
     report = build_report(
-        orders, bars, fees_per_share=args.fees_per_share, delay_basis=DelayBasis(args.delay_basis)
+        orders,
+        bars,
+        fees_per_share=args.fees_per_share,
+        fee_schedule=schedule,
+        delay_basis=DelayBasis(args.delay_basis),
     )
     if args.json:
         json.dump(report.to_dict(), out, indent=2)

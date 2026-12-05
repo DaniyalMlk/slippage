@@ -103,6 +103,7 @@ from .execution import (
     schedule_moments,
     trajectory_from_trades,
 )
+from .fees import FeeSchedule
 from .impact import (
     ImpactModel,
     LinearImpact,
@@ -118,6 +119,7 @@ from .io import (
     ORDER_COLUMNS,
     InputError,
     load_bars,
+    load_fee_schedule,
     load_orders,
     read_rows,
     write_bars,
@@ -323,6 +325,7 @@ __all__ = [
     "ExecutionProblem",
     "ExecutionSample",
     "ExponentialDecay",
+    "FeeSchedule",
     "Fill",
     "FillAttribution",
     "FillDistribution",
@@ -439,6 +442,7 @@ __all__ = [
     "independent_trajectories",
     "linear_trajectory",
     "load_bars",
+    "load_fee_schedule",
     "load_orders",
     "manipulation_round_trip",
     "marginal_cross",

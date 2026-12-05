@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from .benchmarks import Benchmark, own_share, score_order
 from .costs import BPS_PER_UNIT
 from .exceptions import InsufficientDataError, NoVolumeError, ValidationError
+from .fees import FeeSchedule
 from .impact import SquareRootLaw
 from .series import BarSeries
 from .shortfall import DelayBasis, ShortfallBreakdown, participation_rate, shortfall_from_market
@@ -223,16 +224,27 @@ def build_report(
     bars: Mapping[str, BarSeries],
     *,
     fees_per_share: float = 0.0,
+    fee_schedule: FeeSchedule | None = None,
     delay_basis: DelayBasis = DelayBasis.ORDER,
 ) -> TcaReport:
     """Decompose every order's shortfall against its symbol's bars.
 
     ``fees_per_share`` is charged on executed shares as an explicit cost on top
-    of each fill's commission. Unfilled remainders are marked at the last close
-    in the symbol's series.
+    of each fill's commission. ``fee_schedule`` replaces it when fees differ by
+    venue: each fill is charged at the rate of the venue it traded on. The two
+    are exclusive, because a flat rate beside a schedule would leave it unclear
+    whether the flat rate is a broker commission on top of the venue fees or a
+    fallback for venues the schedule does not list -- and the schedule already
+    has a ``default`` for the second. Unfilled remainders are marked at the last
+    close in the symbol's series.
     """
     if not math.isfinite(fees_per_share) or fees_per_share < 0.0:
         raise ValidationError(f"fees per share must be non-negative, got {fees_per_share!r}")
+    if fee_schedule is not None and fees_per_share != 0.0:
+        raise ValidationError(
+            "give fees_per_share or fee_schedule, not both; a commission charged on top "
+            "of venue fees belongs on each fill's commission"
+        )
     if not orders:
         raise ValidationError("no orders to report on")
     rows = []
@@ -240,10 +252,14 @@ def build_report(
         series = bars.get(order.symbol)
         if series is None:
             raise ValidationError(f"order {order_id!r}: no bars for {order.symbol!r}")
+        if fee_schedule is None:
+            fees = fees_per_share * order.filled_quantity
+        else:
+            fees = fee_schedule.order_fees(order, order_id)
         shortfall = shortfall_from_market(
             order,
             series,
-            fees=fees_per_share * order.filled_quantity,
+            fees=fees,
             delay_basis=delay_basis,
         )
         vwap_bps: float | None = None
