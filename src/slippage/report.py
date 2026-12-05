@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from .benchmarks import Benchmark, own_share, score_order
 from .costs import BPS_PER_UNIT
 from .exceptions import InsufficientDataError, NoVolumeError, ValidationError
-from .fees import FeeSchedule
+from .fees import FeeSchedule, billing_volumes
 from .impact import SquareRootLaw
 from .series import BarSeries
 from .shortfall import DelayBasis, ShortfallBreakdown, participation_rate, shortfall_from_market
@@ -225,13 +225,16 @@ def build_report(
     *,
     fees_per_share: float = 0.0,
     fee_schedule: FeeSchedule | None = None,
+    fee_volumes: Mapping[str, float] | None = None,
     delay_basis: DelayBasis = DelayBasis.ORDER,
 ) -> TcaReport:
     """Decompose every order's shortfall against its symbol's bars.
 
     ``fees_per_share`` is charged on executed shares as an explicit cost on top
     of each fill's commission. ``fee_schedule`` replaces it when fees differ by
-    venue: each fill is charged at the rate of the venue it traded on. The two
+    venue: each fill is charged at the rate of the venue it traded on, and a
+    tiered venue at the tier its volume reached. That volume is the book's own
+    shares there unless ``fee_volumes`` gives the billing period's. The two
     are exclusive, because a flat rate beside a schedule would leave it unclear
     whether the flat rate is a broker commission on top of the venue fees or a
     fallback for venues the schedule does not list -- and the schedule already
@@ -247,6 +250,12 @@ def build_report(
         )
     if not orders:
         raise ValidationError("no orders to report on")
+    volumes: dict[str, float] | None = None
+    if fee_schedule is None:
+        if fee_volumes is not None:
+            raise ValidationError("fee_volumes are read only through a fee_schedule")
+    else:
+        volumes = billing_volumes(fee_schedule, orders.values(), fee_volumes)
     rows = []
     for order_id, order in orders.items():
         series = bars.get(order.symbol)
@@ -255,7 +264,7 @@ def build_report(
         if fee_schedule is None:
             fees = fees_per_share * order.filled_quantity
         else:
-            fees = fee_schedule.order_fees(order, order_id)
+            fees = fee_schedule.order_fees(order, order_id, volumes)
         shortfall = shortfall_from_market(
             order,
             series,
