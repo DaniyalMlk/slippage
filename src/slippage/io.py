@@ -18,6 +18,7 @@ float" and no location is a run nobody can fix.
 from __future__ import annotations
 
 import csv
+import json
 from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping
 from datetime import datetime
@@ -25,6 +26,7 @@ from pathlib import Path
 from typing import TypeVar
 
 from .exceptions import SlippageError, ValidationError
+from .fees import FeeSchedule
 from .series import BarSeries
 from .types import Bar, Fill, Order, Side
 
@@ -34,6 +36,7 @@ __all__ = [
     "ORDER_COLUMNS",
     "InputError",
     "load_bars",
+    "load_fee_schedule",
     "load_orders",
     "read_rows",
     "write_bars",
@@ -207,3 +210,29 @@ def write_bars(series: Mapping[str, BarSeries], path: str | Path) -> None:
                         repr(bar.volume),
                     ]
                 )
+
+
+def load_fee_schedule(path: str | Path) -> FeeSchedule:
+    """Read a fee schedule from JSON: ``{"venues": {name: rate}, "default": rate}``.
+
+    ``default`` may be omitted or ``null``, in which case a fill at an unlisted
+    venue is refused when the schedule is applied. Any other key is refused here,
+    so a misspelt ``"defualt"`` cannot silently leave the schedule without one.
+    """
+    file = Path(path)
+    try:
+        document = json.loads(file.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        raise InputError(f"{file}: not valid JSON: {error.msg} at line {error.lineno}") from None
+    if not isinstance(document, dict):
+        raise InputError(f"{file}: a fee schedule is a JSON object, got {type(document).__name__}")
+    unknown = sorted(set(document) - {"venues", "default"})
+    if unknown:
+        raise InputError(f"{file}: unknown key(s) {unknown}; expected 'venues' and 'default'")
+    venues = document.get("venues", {})
+    if not isinstance(venues, dict):
+        raise InputError(f"{file}: 'venues' must be an object mapping venue to rate")
+    try:
+        return FeeSchedule(venues, default=document.get("default"))
+    except ValidationError as error:
+        raise InputError(f"{file}: {error}") from None
