@@ -208,10 +208,12 @@ class TestLoading:
             load_fee_schedule(self.write(tmp_path, document))
         assert "fees.json" in str(caught.value)
 
-    def test_text_that_is_not_json_is_named_with_its_line(self, tmp_path: Path) -> None:
+    def test_text_that_is_not_json_is_named_with_a_line(self, tmp_path: Path) -> None:
         path = tmp_path / "fees.json"
         path.write_text('{"venues": {\n  "XNAS": 0.003,\n}}')
-        with pytest.raises(InputError, match=r"not valid JSON.*line 3"):
+        # 3.13's decoder names the trailing comma on line 2; earlier ones report
+        # the closing brace that follows it on line 3. Either is a usable line.
+        with pytest.raises(InputError, match=r"not valid JSON: .* at line [23]$"):
             load_fee_schedule(path)
 
 
