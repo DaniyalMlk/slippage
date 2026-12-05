@@ -28,7 +28,9 @@ What that correction assumes is worth saying plainly, because only half of it
 is certain. The *volume* a bar records does include the order's shares, so
 subtracting them from the denominator is right. The *notional* does not exist
 in OHLCV data and is estimated here from the bar's typical price, so the
-numerator's correction is as good as that estimate and no better. The identity
+numerator's correction is as good as that estimate and no better -- unless the
+bars carry the venue's published VWAP, in which case the notional is the real
+one and the correction is exact. The identity
 above then holds exactly as arithmetic -- it is the definition rearranged --
 and the size of what it corrects is a fact about the data.
 """
@@ -203,9 +205,10 @@ class OwnShare:
         notional: What it paid for them.
         market_quantity: Volume the bars record over the window, which
             includes ``quantity``.
-        market_notional: The bars' notional over the window, estimated from
-            their typical prices, which includes ``notional`` to the extent
-            that estimate is good.
+        market_notional: The bars' notional over the window, from their
+            published VWAPs where they carry them and their typical prices
+            where they do not. It includes ``notional`` exactly in the first
+            case and to the extent the estimate is good in the second.
         start: Window start, inclusive.
         end: Window end, exclusive.
     """

@@ -144,6 +144,7 @@ def load_bars(path: str | Path) -> dict[str, BarSeries]:
                 low=_field(source, line, row, "low", float),
                 close=_field(source, line, row, "close", float),
                 volume=_field(source, line, row, "volume", float),
+                vwap=_field(source, line, row, "vwap", _optional_float),
             )
         except ValidationError as error:
             raise InputError(f"{source}:{line}: {error}") from None
@@ -193,23 +194,29 @@ def write_orders(
 
 
 def write_bars(series: Mapping[str, BarSeries], path: str | Path) -> None:
-    """Write bars in the format :func:`load_bars` reads."""
+    """Write bars in the format :func:`load_bars` reads.
+
+    The optional ``vwap`` column is written only when some bar carries one, so a
+    book without published VWAPs round-trips to the same file as before.
+    """
+    published = any(bar.vwap is not None for bars in series.values() for bar in bars)
     with Path(path).open("w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
-        writer.writerow(BAR_COLUMNS)
+        writer.writerow([*BAR_COLUMNS, "vwap"] if published else BAR_COLUMNS)
         for symbol, bars in series.items():
             for bar in bars:
-                writer.writerow(
-                    [
-                        symbol,
-                        bar.timestamp.isoformat(),
-                        repr(bar.open),
-                        repr(bar.high),
-                        repr(bar.low),
-                        repr(bar.close),
-                        repr(bar.volume),
-                    ]
-                )
+                row = [
+                    symbol,
+                    bar.timestamp.isoformat(),
+                    repr(bar.open),
+                    repr(bar.high),
+                    repr(bar.low),
+                    repr(bar.close),
+                    repr(bar.volume),
+                ]
+                if published:
+                    row.append("" if bar.vwap is None else repr(bar.vwap))
+                writer.writerow(row)
 
 
 def load_fee_schedule(path: str | Path) -> FeeSchedule:

@@ -335,6 +335,16 @@ good as that estimate and no better. The identity above then holds exactly as
 arithmetic — it is the definition rearranged — and the size of what it corrects
 is a fact about the data.
 
+Where the venue or the data vendor publishes each bar's VWAP, give it to the
+bar — `Bar(..., vwap=...)`, or a `vwap` column in the bars file — and the
+notional stops being an estimate. On the two-bar fixture in
+`tests/test_bar_vwap.py`, built from prints whose other-participant VWAP is
+100.1516, the ex-own benchmark lands on it with no difference at all when the
+bars carry their VWAPs, and 0.38 away from it, about 38 bps, from the same
+bars' typical prices. A bar may carry one and its neighbour not; each
+contributes the best figure it has. TWAP keeps the typical price, since a
+volume-weighted figure answers a different question.
+
 **It also has to use the benchmark's own window, which is not the one the
 participation rate uses.** `participation_rate` starts at the bar containing
 arrival, deliberately, so the volume the order traded against in its first
@@ -1744,9 +1754,6 @@ fails, and so does a line that stops being here.
   `Fill(commission=...)`, `implementation_shortfall(fees=...)` and
   `build_report(fees_per_share=...)` all raise. A rebate can be priced before
   the trade and not recorded after it.
-- **A bar carries no VWAP.** `Bar` is a timestamp, four prices and a volume, so
-  an interval VWAP is reconstructed from the typical price even where the venue
-  publishes the real figure.
 - **There is no auction price.** `Benchmark.OPEN` and `Benchmark.CLOSE` read a
   bar's open and close, so a market-on-close order is scored against the
   continuous close rather than the closing print.

@@ -32,7 +32,6 @@ import pytest
 
 import slippage
 from slippage import (
-    Bar,
     Benchmark,
     Fill,
     Order,
@@ -102,30 +101,6 @@ def no_rebate_can_be_recorded() -> None:
     ).explicit == pytest.approx(1.0, abs=0.0)
 
 
-def a_bar_carries_no_vwap() -> None:
-    """The interval VWAP is reconstructed, because the input cannot carry one."""
-    assert field_names(Bar) == frozenset({"timestamp", "open", "high", "low", "close", "volume"})
-    bar = Bar(
-        timestamp=datetime(2024, 1, 2, 9, 30),
-        open=10.0,
-        high=11.0,
-        low=9.0,
-        close=10.5,
-        volume=1000.0,
-    )
-    assert not hasattr(bar, "vwap")
-    with pytest.raises(TypeError):
-        Bar(  # type: ignore[call-arg]
-            timestamp=datetime(2024, 1, 2, 9, 30),
-            open=10.0,
-            high=11.0,
-            low=9.0,
-            close=10.5,
-            volume=1000.0,
-            vwap=10.2,
-        )
-
-
 def there_is_no_auction_price() -> None:
     """OPEN and CLOSE are a bar's prices, so no benchmark names an auction."""
     names = {member.name for member in Benchmark}
@@ -174,7 +149,6 @@ def fill_probability_is_a_barrier_not_a_queue() -> None:
 #: what a reader scanning the list actually takes in.
 GAPS: tuple[tuple[str, Callable[[], None]], ...] = (
     ("A maker rebate cannot be recorded.", no_rebate_can_be_recorded),
-    ("A bar carries no VWAP.", a_bar_carries_no_vwap),
     ("There is no auction price.", there_is_no_auction_price),
     ("One currency.", there_is_one_currency),
     ("No quote or tick data.", there_is_no_quote_or_tick_data),
