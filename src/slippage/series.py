@@ -164,7 +164,12 @@ class BarSeries(Sequence[Bar]):
         return sum(b.volume for b in self._bars[lo:hi])
 
     def vwap(self, start: datetime | None = None, end: datetime | None = None) -> float:
-        """Volume-weighted average of bar typical prices over the window."""
+        """Volume-weighted average price over the window.
+
+        Each bar contributes its published VWAP where it carries one and its
+        typical price where it does not, so a window mixing the two is exact on
+        the bars that can be and estimated on the rest.
+        """
         lo, hi = self._index_range(start, end)
         if lo == hi:
             raise InsufficientDataError(f"no bars in window [{start!r}, {end!r})")
@@ -181,6 +186,9 @@ class BarSeries(Sequence[Bar]):
 
     def twap(self, start: datetime | None = None, end: datetime | None = None) -> float:
         """Time-weighted average of bar typical prices over the window.
+
+        A bar's published VWAP is deliberately not used here: it weights the
+        bar's prints by volume, and a time average is asking something else.
 
         Weighted by each bar's span, so a series with a lunchtime gap or a
         mixture of granularities does not over-weight the sparse stretch. With

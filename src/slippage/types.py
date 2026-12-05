@@ -232,7 +232,13 @@ class Order:
 
 @dataclass(frozen=True)
 class Bar:
-    """An OHLCV bar. ``timestamp`` is the *start* of the interval."""
+    """An OHLCV bar. ``timestamp`` is the *start* of the interval.
+
+    ``vwap`` is the volume-weighted average price the venue or vendor publishes
+    for the interval, where there is one. Without it every volume-weighted
+    figure built from bars falls back on :attr:`typical_price`, which is an
+    estimate of the same thing.
+    """
 
     timestamp: datetime
     open: float
@@ -240,6 +246,7 @@ class Bar:
     low: float
     close: float
     volume: float
+    vwap: float | None = None
 
     def __post_init__(self) -> None:
         for name in ("open", "high", "low", "close"):
@@ -255,6 +262,19 @@ class Bar:
             raise ValidationError(
                 f"close {self.close} lies outside the range [{self.low}, {self.high}]"
             )
+        if self.vwap is not None:
+            object.__setattr__(self, "vwap", _check_positive("vwap", self.vwap))
+            if self.volume == 0.0:
+                raise ValidationError(
+                    f"a bar that traded no volume has no average price, got vwap {self.vwap}"
+                )
+            # Every print in the bar was at a price in [low, high], so their
+            # volume-weighted average is too. One outside is a different
+            # interval's figure, or a different instrument's.
+            if not (self.low <= self.vwap <= self.high):
+                raise ValidationError(
+                    f"vwap {self.vwap} lies outside the range [{self.low}, {self.high}]"
+                )
 
     @property
     def typical_price(self) -> float:
@@ -267,5 +287,11 @@ class Bar:
         return (self.high + self.low + self.close) / 3.0
 
     @property
+    def average_price(self) -> float:
+        """The published :attr:`vwap` where the bar has one, else :attr:`typical_price`."""
+        return self.typical_price if self.vwap is None else self.vwap
+
+    @property
     def notional(self) -> float:
-        return self.typical_price * self.volume
+        """Traded value over the bar: its volume at :attr:`average_price`."""
+        return self.average_price * self.volume
