@@ -1750,11 +1750,11 @@ from adapting. The list below is the other thing: what is simply not here.
 point or asserting the shape of a public type. A line that stops being true
 fails, and so does a line that stops being here.
 
-- **A maker rebate cannot be recorded.** `Placement` prices one, and every
-  entry point on the measurement side refuses a negative explicit cost:
-  `Fill(commission=...)`, `implementation_shortfall(fees=...)` and
-  `build_report(fees_per_share=...)` all raise. A rebate can be priced before
-  the trade and not recorded after it.
+- **A venue's rebate cannot be scheduled.** A rebate a fill earned is recorded
+  on it, as `Fill.rebate`, and credited against the explicit costs. But a
+  `Fill` does not say whether it added or removed liquidity, and a
+  `FeeSchedule` prices every venue, tier and default as a charge, so a book's
+  rebates cannot be worked out from where it traded.
 - **There is no auction price.** `Benchmark.OPEN` and `Benchmark.CLOSE` read a
   bar's open and close, so a market-on-close order is scored against the
   continuous close rather than the closing print.

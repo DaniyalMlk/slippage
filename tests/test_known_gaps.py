@@ -33,10 +33,12 @@ import pytest
 import slippage
 from slippage import (
     Benchmark,
+    FeeSchedule,
     Fill,
     Order,
     Placement,
     Side,
+    Tier,
     build_report,
     implementation_shortfall,
 )
@@ -73,32 +75,37 @@ def an_order(**kwargs: object) -> Order:
 # --- one predicate per line of the list ----------------------------------- #
 
 
-def no_rebate_can_be_recorded() -> None:
-    """Placement prices a maker rebate; nothing downstream will accept one."""
-    assert "maker_rebate" in field_names(Placement)
-    priced = Placement(
-        distance=0.01,
-        horizon=60.0,
-        volatility=0.2,
-        drift=0.0,
-        half_spread=0.005,
-        taker_fee=0.0002,
-        maker_rebate=0.0001,
+def a_venue_rebate_cannot_be_scheduled() -> None:
+    """A fill records the rebate it earned; nothing computes one from the venue.
+
+    The gap this replaced said a rebate could not be recorded at all, and its
+    predicate checked only that negative fees were refused. They still are --
+    a rebate is now its own credited field -- so that predicate went on passing
+    after the gap closed. This one pins the *shape* of both types the feature
+    would have to arrive through, so a rebate added to either under any name
+    fails it, rather than searching for one name.
+    """
+    when = datetime(2024, 1, 2, 9, 32)
+    recorded = implementation_shortfall(
+        an_order(fills=(Fill(timestamp=when, quantity=100.0, price=10.0, rebate=0.5),)),
+        arrival_price=10.0,
+        final_price=10.0,
     )
-    assert priced.maker_rebate > 0.0
+    assert recorded.explicit == -0.5
 
+    # A fill does not say which side of the book it was on, and only a fill that
+    # added liquidity earns a rebate.
+    assert field_names(Fill) == {"timestamp", "quantity", "price", "commission", "venue", "rebate"}
+    # A schedule prices venues, tiers and a default, all of them as charges.
+    assert set(inspect.signature(FeeSchedule).parameters) == {"venues", "default", "tiers"}
     with pytest.raises(ValidationError):
-        Fill(timestamp=datetime(2024, 1, 2, 9, 32), quantity=100.0, price=10.0, commission=-0.5)
+        FeeSchedule(venues={"X": -0.002})
     with pytest.raises(ValidationError):
-        implementation_shortfall(an_order(), arrival_price=10.0, final_price=10.0, fees=-1.0)
+        FeeSchedule(venues={}, default=-0.002)
     with pytest.raises(ValidationError):
-        build_report({"AAA": an_order()}, {}, fees_per_share=-0.001)
-
-    # The same calls with a non-negative figure go through, so the refusal is
-    # about the sign and not about the arguments being wrong.
-    assert implementation_shortfall(
-        an_order(), arrival_price=10.0, final_price=10.0, fees=1.0
-    ).explicit == pytest.approx(1.0, abs=0.0)
+        Tier(threshold=0.0, per_share=-0.002)
+    # Non-negative rates go through, so the refusals are about the sign.
+    assert FeeSchedule(venues={"X": 0.002}).order_fees(an_order()) == pytest.approx(0.2, abs=0.0)
 
 
 def there_is_no_auction_price() -> None:
@@ -148,7 +155,7 @@ def fill_probability_is_a_barrier_not_a_queue() -> None:
 #: true. The text is the line's leading sentence, bold in the document, which is
 #: what a reader scanning the list actually takes in.
 GAPS: tuple[tuple[str, Callable[[], None]], ...] = (
-    ("A maker rebate cannot be recorded.", no_rebate_can_be_recorded),
+    ("A venue's rebate cannot be scheduled.", a_venue_rebate_cannot_be_scheduled),
     ("There is no auction price.", there_is_no_auction_price),
     ("One currency.", there_is_one_currency),
     ("No quote or tick data.", there_is_no_quote_or_tick_data),
