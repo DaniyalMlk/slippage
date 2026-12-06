@@ -1386,3 +1386,27 @@ than a looser check.
       fill has one
 - [x] The known-gaps line replaced by the gap that remains, its predicate
       pinning the shape of `Fill` and `FeeSchedule` rather than a refusal
+
+## Phase 36 — Rebates from the schedule
+
+A fill could record a rebate, but nothing could work one out from where the
+book traded: a fill did not say which side of the book it was on, and a fee
+schedule priced every venue as a charge. Writing a book back out also lost
+every fill's venue.
+
+- [x] `write_orders` writes the `venue` column, which it had never done, so a
+      written book can be priced by venue again; a round-trip test whose fills
+      have venues, since the synthetic book's have none
+- [x] `Liquidity.ADDED` / `REMOVED` and `Fill.liquidity`, read from the words
+      and from the exchange indicators `A` and `R`, and not checked against a
+      rebate, because an inverted venue pays the taker
+- [x] An optional `liquidity` column in the fills file
+- [x] `FeeSchedule(rebates=...)`: liquidity added at a listed venue earns the
+      rebate in place of the fee; an unflagged fill there refused and named;
+      venues without a rebate never read the flag
+- [x] `build_report` crediting the schedule's rebates, and refusing a fill
+      that records its own where the schedule would credit one
+- [x] `"rebates"` in the JSON schedule and on `tca --fee-schedule`, exercised
+      end to end on a hand-worked order: fees 2.50, rebates 2.40
+- [x] The known-gaps line narrowed to rebate tiers and inverted venues, its
+      predicate calling the schedule and pinning its parameters
