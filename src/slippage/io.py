@@ -180,10 +180,13 @@ def write_orders(
             )
     with Path(fills_path).open("w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
-        # The rebate column is written only when some fill earned one, so a book
-        # without rebates round-trips to the same file as before.
-        rebated = any(f.rebate for order in orders.values() for f in order.fills)
-        writer.writerow([*FILL_COLUMNS, "commission", *(("rebate",) if rebated else ())])
+        # Optional columns are written only when some fill uses them, so a book
+        # without venues or rebates round-trips to the same file as before.
+        fills = [f for order in orders.values() for f in order.fills]
+        venued = any(f.venue is not None for f in fills)
+        rebated = any(f.rebate for f in fills)
+        optional = (*(("venue",) if venued else ()), *(("rebate",) if rebated else ()))
+        writer.writerow([*FILL_COLUMNS, "commission", *optional])
         for order_id, order in orders.items():
             for fill in order.fills:
                 writer.writerow(
@@ -193,6 +196,7 @@ def write_orders(
                         repr(fill.quantity),
                         repr(fill.price),
                         repr(fill.commission),
+                        *((fill.venue or "",) if venued else ()),
                         *((repr(fill.rebate),) if rebated else ()),
                     ]
                 )

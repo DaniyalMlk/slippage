@@ -6,9 +6,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from slippage.fees import FeeSchedule
 from slippage.io import InputError, load_bars, load_orders, write_bars, write_orders
 from slippage.synthetic import synthetic_book
-from slippage.types import Side
+from slippage.types import Fill, Order, Side
 
 ORDERS = """order_id,symbol,side,quantity,decision_time,arrival_time,decision_price
 A1,ACME,buy,1000,2026-03-02T09:30:00,2026-03-02T09:31:00,50.00
@@ -124,3 +125,37 @@ def test_round_trip_preserves_a_book_exactly(tmp_path: Path) -> None:
     assert load_orders(tmp_path / "o.csv", tmp_path / "f.csv") == book.orders
     loaded = load_bars(tmp_path / "b.csv")
     assert {s: list(b) for s, b in loaded.items()} == {s: list(b) for s, b in book.bars.items()}
+
+
+def test_round_trip_keeps_each_fills_venue(tmp_path: Path) -> None:
+    """The synthetic book above puts no fill on a venue, so it cannot see one lost.
+
+    A venue dropped on the way out comes back as ``None``, and a venue fee
+    schedule without a default then refuses the whole book.
+    """
+    when = datetime(2026, 3, 2, 9, 31)
+    order = Order(
+        symbol="ACME",
+        side=Side.BUY,
+        quantity=300.0,
+        decision_time=when,
+        arrival_time=when,
+        fills=(
+            Fill(timestamp=when, quantity=100.0, price=50.0, venue="XNAS"),
+            Fill(timestamp=when, quantity=100.0, price=50.0),
+            Fill(timestamp=when, quantity=100.0, price=50.0, venue="ARCX"),
+        ),
+    )
+    write_orders({"a": order}, tmp_path / "o.csv", tmp_path / "f.csv")
+    back = load_orders(tmp_path / "o.csv", tmp_path / "f.csv")
+    assert back == {"a": order}
+    assert sorted(f.venue or "" for f in back["a"].fills) == ["", "ARCX", "XNAS"]
+    schedule = FeeSchedule({"XNAS": 0.003, "ARCX": 0.002}, default=0.001)
+    assert schedule.order_fees(back["a"]) == pytest.approx(0.6, abs=1e-12)
+
+
+def test_a_book_without_venues_writes_no_venue_column(tmp_path: Path) -> None:
+    book = synthetic_book(np.random.default_rng(4), symbols=1, orders=2)
+    write_orders(book.orders, tmp_path / "o.csv", tmp_path / "f.csv")
+    header = (tmp_path / "f.csv").read_text(encoding="utf-8").splitlines()[0]
+    assert header == "order_id,timestamp,quantity,price,commission"
