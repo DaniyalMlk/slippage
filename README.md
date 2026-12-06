@@ -1757,11 +1757,11 @@ from adapting. The list below is the other thing: what is simply not here.
 point or asserting the shape of a public type. A line that stops being true
 fails, and so does a line that stops being here.
 
-- **A venue's rebate cannot be scheduled.** A rebate a fill earned is recorded
-  on it, as `Fill.rebate`, and a fill can say whether it added or removed
-  liquidity, as `Fill.liquidity`. But a `FeeSchedule` prices every venue, tier
-  and default as a charge, so a book's rebates cannot be worked out from where
-  it traded.
+- **A schedule's rebates are flat and go to the maker.**
+  `FeeSchedule(rebates=...)` credits one per-share rate per venue to fills that
+  added liquidity, in place of the fee. Rebate tiers cannot be written down,
+  and neither can an inverted venue, which pays the taker and charges the
+  maker; a rebate from either has to be recorded on the fill, as `Fill.rebate`.
 - **There is no auction price.** `Benchmark.OPEN` and `Benchmark.CLOSE` read a
   bar's open and close, so a market-on-close order is scored against the
   continuous close rather than the closing print.
