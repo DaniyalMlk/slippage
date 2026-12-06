@@ -17,12 +17,17 @@ Fees 2.50, rebates 2.40.
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta
 
 import pytest
+from conftest import make_bar
 
 from slippage import FeeSchedule, Fill, Liquidity, Order, Side, Tier
 from slippage.exceptions import ValidationError
+from slippage.report import build_report
+from slippage.series import BarSeries
+from slippage.shortfall import implementation_shortfall
 
 T0 = datetime(2026, 3, 2, 9, 30)
 ADDED, REMOVED = Liquidity.ADDED, Liquidity.REMOVED
@@ -134,3 +139,75 @@ class TestSchedule:
         assert one == same and hash(one) == hash(same)
         assert one != other
         assert one != FeeSchedule({"XNAS": 0.003})
+
+
+BARS = {"ACME": BarSeries([make_bar(n, 20.0) for n in range(10)])}
+
+
+class TestReport:
+    @pytest.mark.parametrize("side", list(Side))
+    def test_the_report_credits_the_schedules_rebates(self, side: Side) -> None:
+        report = build_report({"o": worked(side=side)}, BARS, fee_schedule=SCHEDULE)
+        shortfall = report.orders[0].shortfall
+        assert shortfall.fees == pytest.approx(2.50, rel=1e-12, abs=0.0)
+        assert shortfall.rebates == pytest.approx(2.40, rel=1e-12, abs=0.0)
+        assert shortfall.explicit == pytest.approx(0.10, rel=1e-9, abs=0.0)
+        components = report.total().components
+        assert components["rebates"] == pytest.approx(-2.40, rel=1e-12, abs=0.0)
+        json.dumps(report.to_dict(), allow_nan=False)
+
+    def test_against_the_same_venues_without_rebates_the_book_is_six_cheaper(self) -> None:
+        """3.60 of XNAS fees no longer charged on 1,200 shares added, plus 2.40 credited."""
+        plain = FeeSchedule({"XNAS": 0.0030, "ARCX": 0.0025})
+        without = build_report({"o": worked()}, BARS, fee_schedule=plain).total()
+        rebated = build_report({"o": worked()}, BARS, fee_schedule=SCHEDULE).total()
+        assert without.components["fees"] == pytest.approx(6.10, rel=1e-12, abs=0.0)
+        assert without.total - rebated.total == pytest.approx(6.00, rel=1e-9, abs=0.0)
+        for name in ("delay", "trading", "opportunity", "commission"):
+            assert rebated.components[name] == without.components[name], name
+
+    def test_a_rebate_on_the_fill_and_in_the_schedule_is_refused(self) -> None:
+        """Crediting both would count the same rebate twice."""
+        doubled = Fill(
+            timestamp=T0,
+            quantity=100.0,
+            price=20.0,
+            venue="XNAS",
+            liquidity=ADDED,
+            rebate=0.2,
+        )
+        with pytest.raises(ValidationError, match="not both") as raised:
+            build_report({"ORD3": worked(doubled)}, BARS, fee_schedule=SCHEDULE)
+        assert "order 'ORD3', fill 0" in str(raised.value)
+
+    def test_a_rebate_on_a_fill_the_schedule_does_not_credit_is_kept(self) -> None:
+        """An inverted venue's rebate goes on the fill, and the schedule leaves it alone."""
+        taker = Fill(
+            timestamp=T0,
+            quantity=100.0,
+            price=20.0,
+            venue="BYX",
+            liquidity=REMOVED,
+            rebate=0.05,
+        )
+        schedule = FeeSchedule({"BYX": 0.0}, rebates={"XNAS": 0.002})
+        report = build_report({"o": worked(taker)}, BARS, fee_schedule=schedule)
+        assert report.orders[0].shortfall.rebates == 0.05
+
+    def test_an_unflagged_fill_stops_the_report(self) -> None:
+        with pytest.raises(ValidationError, match="added liquidity or removed it"):
+            build_report({"o": worked(fill(1, "XNAS", 100.0, None))}, BARS, fee_schedule=SCHEDULE)
+
+
+class TestShortfallArgument:
+    def test_rebates_beyond_the_fills_are_added_to_them(self) -> None:
+        order = worked(
+            Fill(timestamp=T0, quantity=100.0, price=20.0, rebate=0.25),
+            Fill(timestamp=T0, quantity=100.0, price=20.0),
+        )
+        result = implementation_shortfall(order, arrival_price=20.0, final_price=20.0, rebates=0.5)
+        assert result.rebates == 0.75
+
+    def test_a_negative_one_is_refused(self) -> None:
+        with pytest.raises(ValidationError, match="rebates"):
+            implementation_shortfall(worked(), arrival_price=20.0, final_price=20.0, rebates=-0.5)
