@@ -1366,3 +1366,23 @@ always an estimate.
       0.38 without them
 - [x] The known-gaps line about bars carrying no VWAP removed
 
+
+## Phase 35 — Rebates recorded
+
+`Placement` priced a maker rebate, and every measurement entry point refused a
+negative explicit cost, so a rebate could be priced before the trade and not
+recorded after it. The refusals were right, since a negative commission in a
+fills file is usually a sign error, so a rebate needed its own field rather
+than a looser check.
+
+- [x] `Fill.rebate`, non-negative, and `Order.total_rebate`; a negative
+      commission still refused
+- [x] `shortfall_from_totals(rebates=...)`, read off the fills by
+      `implementation_shortfall`, with explicit cost as commission plus fees
+      less rebates and the direct Perold cross-check including them
+- [x] A `rebates` component carried as minus the rebate, so the components
+      still add to the total, and a positive zero when none was earned
+- [x] An optional `rebate` column in the fills file, written only when some
+      fill has one
+- [x] The known-gaps line replaced by the gap that remains, its predicate
+      pinning the shape of `Fill` and `FeeSchedule` rather than a refusal

@@ -385,6 +385,13 @@ total             3,375.00    3,375.00    67.50
   order short to save trading cost moves cost here rather than removing it.
 - **Explicit** costs are kept apart so that a cheap commission cannot mask an
   expensive execution.
+- **Rebates** are credited, never entered as a negative fee. A fill that added
+  liquidity records what it earned as `Fill.rebate` (or a `rebate` column in
+  the fills file), and the breakdown carries it as its own component, whose
+  contribution to the total is minus the rebate. Commission and fees still
+  refuse a negative figure, because in a fills file a negative commission is
+  far more often a sign error than a rebate, and accepting one would make the
+  error look like a cheaper book.
 
 Every figure is in basis points of the paper notional, so the components add up
 in bps exactly as they do in currency. On every call the components are
