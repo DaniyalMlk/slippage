@@ -101,6 +101,12 @@ class Fill:
     ``quantity`` is unsigned: the direction lives on the parent
     :class:`Order`, so a fill on its own is never ambiguous about whether a
     negative number means a sell or a correction.
+
+    ``rebate`` is what the venue paid for the liquidity this fill added, in
+    currency. It is its own non-negative field rather than a negative
+    ``commission`` because a negative commission is the sign mistake a fills
+    file is most likely to contain, and it stays refused: a rebate has to be
+    said to be one.
     """
 
     timestamp: datetime
@@ -108,11 +114,13 @@ class Fill:
     price: float
     commission: float = 0.0
     venue: str | None = None
+    rebate: float = 0.0
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "quantity", _check_positive("fill quantity", self.quantity))
         object.__setattr__(self, "price", _check_positive("fill price", self.price))
         object.__setattr__(self, "commission", _check_non_negative("commission", self.commission))
+        object.__setattr__(self, "rebate", _check_non_negative("rebate", self.rebate))
 
     @property
     def notional(self) -> float:
@@ -203,6 +211,11 @@ class Order:
     @property
     def total_commission(self) -> float:
         return sum(f.commission for f in self.fills)
+
+    @property
+    def total_rebate(self) -> float:
+        """Rebates earned across the fills, non-negative."""
+        return sum(f.rebate for f in self.fills)
 
     @property
     def first_fill_time(self) -> datetime | None:

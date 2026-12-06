@@ -23,8 +23,20 @@ This module splits that total into the pieces a trader can act on:
 ``opportunity``
     The move on shares that were never executed.
 ``explicit``
-    Commissions and fees, which are known in advance and kept apart from the
-    implicit costs above so they cannot mask them.
+    Commissions and fees, less any rebates earned for adding liquidity, which
+    are known in advance and kept apart from the implicit costs above so they
+    cannot mask them.
+
+Rebates
+-------
+
+A rebate is recorded as a non-negative amount and *credited*, never entered as
+a negative fee. Every explicit input still refuses a negative figure, because a
+negative commission in a fills file is far more often a sign error than a
+rebate, and accepting one would make that error look like a cheaper book. The
+breakdown carries the rebate as its own component, ``rebates``, whose
+contribution to the total is ``-rebates``: the components keep adding to the
+total, and a rebate can never hide inside the fees it offsets.
 
 Delay basis
 -----------
@@ -105,12 +117,15 @@ class ShortfallBreakdown:
     spread: float | None = None
     impact: float | None = None
     delay_basis: DelayBasis = DelayBasis.ORDER
+    rebates: float = 0.0
+    """Rebates earned, non-negative; the total is lower by this amount."""
 
     # -- aggregates ---------------------------------------------------------
 
     @property
     def explicit(self) -> float:
-        return self.commission + self.fees
+        """Commission plus fees, less rebates. Negative when rebates exceed both."""
+        return self.commission + self.fees - self.rebates
 
     @property
     def implicit(self) -> float:
@@ -146,6 +161,9 @@ class ShortfallBreakdown:
             "opportunity": self.opportunity,
             "commission": self.commission,
             "fees": self.fees,
+            # Subtracted from zero rather than negated: -0.0 would print as a
+            # signed zero in every report on a book that earned no rebate.
+            "rebates": 0.0 - self.rebates,
         }
 
     def components_bps(self) -> dict[str, float]:
@@ -187,6 +205,7 @@ def shortfall_from_totals(
     fees: float = 0.0,
     half_spread: float | None = None,
     delay_basis: DelayBasis = DelayBasis.ORDER,
+    rebates: float = 0.0,
 ) -> ShortfallBreakdown:
     """Decompose a shortfall from order totals rather than from a fill tape.
 
@@ -234,6 +253,10 @@ def shortfall_from_totals(
         cost is split into ``spread`` and ``impact``.
     delay_basis
         Which shares delay is charged on; see the module docstring.
+    rebates
+        Rebates earned for adding liquidity, in currency, non-negative. Credited
+        against the explicit costs; see the module docstring for why this is
+        not a negative ``fees``.
     """
     p_d = _check_price("decision_price", decision_price)
     p_0 = _check_price("arrival_price", arrival_price)
@@ -245,6 +268,16 @@ def shortfall_from_totals(
         raise ValidationError(f"commission must be non-negative, got {commission!r}")
     if not math.isfinite(fees) or fees < 0.0:
         raise ValidationError(f"fees must be non-negative, got {fees!r}")
+    if not math.isfinite(rebates) or rebates < 0.0:
+        raise ValidationError(
+            f"rebates must be non-negative, got {rebates!r}; a rebate is credited, "
+            "so give the amount earned rather than a negative figure"
+        )
+    if rebates > 0.0 and q == 0.0:
+        raise ValidationError(
+            f"rebates of {rebates!r} on an order with no executed shares: a rebate is "
+            "earned on a fill, and there are none"
+        )
     if half_spread is not None and (not math.isfinite(half_spread) or half_spread < 0.0):
         raise ValidationError(f"half_spread must be non-negative, got {half_spread!r}")
     if q > x * (1.0 + _FILL_RTOL):
@@ -288,11 +321,12 @@ def shortfall_from_totals(
         spread=spread,
         impact=impact,
         delay_basis=delay_basis,
+        rebates=float(rebates),
     )
 
     # The direct Perold formula, computed independently of the split.
-    direct = s * (notional - q * p_d) + s * unfilled * (p_n - p_d) + commission + fees
-    scale = x * max(p_d, p_0, p_n) + notional + commission + fees
+    direct = s * (notional - q * p_d) + s * unfilled * (p_n - p_d) + commission + fees - rebates
+    scale = x * max(p_d, p_0, p_n) + notional + commission + fees + rebates
     if abs(breakdown.total - direct) > _SUM_RTOL * scale:
         raise SlippageError(
             f"shortfall components sum to {breakdown.total!r} but the direct formula "
@@ -322,7 +356,7 @@ def implementation_shortfall(
     ----------
     order
         The parent order and its fills. Only the side, the quantities, the fill
-        prices and the commissions are read: the timestamps on the order and on
+        prices, the commissions and the rebates are read: the timestamps on the order and on
         its fills play no part in the decomposition. If you have totals rather
         than fills, call :func:`shortfall_from_totals` directly rather than
         inventing times to build an order out of.
@@ -335,6 +369,7 @@ def implementation_shortfall(
         Overrides ``order.decision_price``. One of the two must be given.
     fees
         Explicit costs beyond per-fill commission (exchange, clearing, taxes).
+        Rebates are read from the fills, as ``Fill.rebate``.
     half_spread
         Half the quoted spread at arrival, in price units. When given, trading
         cost is split into ``spread`` (the fixed price of immediacy on every
@@ -361,6 +396,7 @@ def implementation_shortfall(
         fees=fees,
         half_spread=half_spread,
         delay_basis=delay_basis,
+        rebates=order.total_rebate,
     )
 
 

@@ -62,6 +62,19 @@ class TestFill:
         with pytest.raises(ValidationError, match="non-negative"):
             Fill(timestamp=minute(0), quantity=1.0, price=10.0, commission=-0.01)
 
+    def test_a_rebate_defaults_to_none_earned(self) -> None:
+        assert Fill(timestamp=minute(0), quantity=1.0, price=10.0).rebate == 0.0
+
+    @pytest.mark.parametrize("rebate", [-0.01, math.nan, math.inf])
+    def test_a_rebate_must_be_non_negative_and_finite(self, rebate: float) -> None:
+        """A rebate is its own field so that a negative commission stays refused."""
+        with pytest.raises(ValidationError, match="rebate"):
+            Fill(timestamp=minute(0), quantity=1.0, price=10.0, rebate=rebate)
+
+    def test_a_rebate_does_not_change_notional(self) -> None:
+        fill = Fill(timestamp=minute(0), quantity=100.0, price=25.0, rebate=2.0)
+        assert fill.notional == 2_500.0
+
 
 class TestOrder:
     def test_average_price_is_quantity_weighted(self, simple_order: Order) -> None:
@@ -74,7 +87,23 @@ class TestOrder:
         assert simple_order.is_complete
         assert simple_order.fill_rate == pytest.approx(1.0)
         assert simple_order.total_commission == pytest.approx(10.0)
+        assert simple_order.total_rebate == 0.0
         assert simple_order.signed_quantity == pytest.approx(1_000.0)
+
+    def test_total_rebate_sums_the_fills(self) -> None:
+        order = Order(
+            symbol="ACME",
+            side=Side.BUY,
+            quantity=400.0,
+            decision_time=minute(0),
+            arrival_time=minute(0),
+            fills=(
+                Fill(timestamp=minute(1), quantity=100.0, price=10.0, rebate=0.25),
+                Fill(timestamp=minute(2), quantity=200.0, price=10.0),
+                Fill(timestamp=minute(3), quantity=0.5, price=10.0, rebate=0.5),
+            ),
+        )
+        assert order.total_rebate == 0.75
 
     def test_sell_order_has_negative_signed_quantity(self) -> None:
         order = Order(

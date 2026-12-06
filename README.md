@@ -373,6 +373,7 @@ trading           1,100.00    1,100.00    22.00
 opportunity       1,200.00    1,200.00    24.00
 commission           70.00       70.00     1.40
 fees                  5.00        5.00     0.10
+rebates               0.00        0.00     0.00
 total             3,375.00    3,375.00    67.50
 ```
 
@@ -384,6 +385,13 @@ total             3,375.00    3,375.00    67.50
   order short to save trading cost moves cost here rather than removing it.
 - **Explicit** costs are kept apart so that a cheap commission cannot mask an
   expensive execution.
+- **Rebates** are credited, never entered as a negative fee. A fill that added
+  liquidity records what it earned as `Fill.rebate` (or a `rebate` column in
+  the fills file), and the breakdown carries it as its own component, whose
+  contribution to the total is minus the rebate. Commission and fees still
+  refuse a negative figure, because in a fills file a negative commission is
+  far more often a sign error than a rebate, and accepting one would make the
+  error look like a cheaper book.
 
 Every figure is in basis points of the paper notional, so the components add up
 in bps exactly as they do in currency. On every call the components are
@@ -1749,11 +1757,11 @@ from adapting. The list below is the other thing: what is simply not here.
 point or asserting the shape of a public type. A line that stops being true
 fails, and so does a line that stops being here.
 
-- **A maker rebate cannot be recorded.** `Placement` prices one, and every
-  entry point on the measurement side refuses a negative explicit cost:
-  `Fill(commission=...)`, `implementation_shortfall(fees=...)` and
-  `build_report(fees_per_share=...)` all raise. A rebate can be priced before
-  the trade and not recorded after it.
+- **A venue's rebate cannot be scheduled.** A rebate a fill earned is recorded
+  on it, as `Fill.rebate`, and credited against the explicit costs. But a
+  `Fill` does not say whether it added or removed liquidity, and a
+  `FeeSchedule` prices every venue, tier and default as a charge, so a book's
+  rebates cannot be worked out from where it traded.
 - **There is no auction price.** `Benchmark.OPEN` and `Benchmark.CLOSE` read a
   bar's open and close, so a market-on-close order is scored against the
   continuous close rather than the closing print.

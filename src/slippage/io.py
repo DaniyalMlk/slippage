@@ -98,6 +98,7 @@ def load_orders(orders_path: str | Path, fills_path: str | Path) -> dict[str, Or
                     fills_file, line, row, "commission", lambda s: float(s) if s else 0.0
                 ),
                 venue=row.get("venue") or None,
+                rebate=_field(fills_file, line, row, "rebate", lambda s: float(s) if s else 0.0),
             )
         except ValidationError as error:
             raise InputError(f"{fills_file}:{line}: {error}") from None
@@ -179,7 +180,10 @@ def write_orders(
             )
     with Path(fills_path).open("w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
-        writer.writerow([*FILL_COLUMNS, "commission"])
+        # The rebate column is written only when some fill earned one, so a book
+        # without rebates round-trips to the same file as before.
+        rebated = any(f.rebate for order in orders.values() for f in order.fills)
+        writer.writerow([*FILL_COLUMNS, "commission", *(("rebate",) if rebated else ())])
         for order_id, order in orders.items():
             for fill in order.fills:
                 writer.writerow(
@@ -189,6 +193,7 @@ def write_orders(
                         repr(fill.quantity),
                         repr(fill.price),
                         repr(fill.commission),
+                        *((repr(fill.rebate),) if rebated else ()),
                     ]
                 )
 
