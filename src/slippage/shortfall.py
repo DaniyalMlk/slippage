@@ -344,6 +344,7 @@ def implementation_shortfall(
     fees: float = 0.0,
     half_spread: float | None = None,
     delay_basis: DelayBasis = DelayBasis.ORDER,
+    rebates: float = 0.0,
 ) -> ShortfallBreakdown:
     """Decompose the implementation shortfall of ``order``.
 
@@ -369,13 +370,15 @@ def implementation_shortfall(
         Overrides ``order.decision_price``. One of the two must be given.
     fees
         Explicit costs beyond per-fill commission (exchange, clearing, taxes).
-        Rebates are read from the fills, as ``Fill.rebate``.
     half_spread
         Half the quoted spread at arrival, in price units. When given, trading
         cost is split into ``spread`` (the fixed price of immediacy on every
         executed share) and ``impact`` (everything else).
     delay_basis
         Which shares delay is charged on; see the module docstring.
+    rebates
+        Rebates beyond those recorded on the fills as ``Fill.rebate``, such as a
+        venue schedule's, non-negative. The two are added.
     """
     if decision_price is None:
         decision_price = order.decision_price
@@ -396,7 +399,7 @@ def implementation_shortfall(
         fees=fees,
         half_spread=half_spread,
         delay_basis=delay_basis,
-        rebates=order.total_rebate,
+        rebates=order.total_rebate + _check_quantity("rebates", rebates),
     )
 
 
@@ -408,6 +411,7 @@ def shortfall_from_market(
     fees: float = 0.0,
     half_spread: float | None = None,
     delay_basis: DelayBasis = DelayBasis.ORDER,
+    rebates: float = 0.0,
 ) -> ShortfallBreakdown:
     """:func:`implementation_shortfall` with prices read from market data.
 
@@ -429,6 +433,7 @@ def shortfall_from_market(
         fees=fees,
         half_spread=half_spread,
         delay_basis=delay_basis,
+        rebates=rebates,
     )
 
 

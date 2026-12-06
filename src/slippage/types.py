@@ -33,7 +33,7 @@ from numpy.typing import NDArray
 
 from .exceptions import ValidationError
 
-__all__ = ["Bar", "Fill", "FloatArray", "Floats", "Order", "Side"]
+__all__ = ["Bar", "Fill", "FloatArray", "Floats", "Liquidity", "Order", "Side"]
 
 #: The float64 array type the package's signatures are written in.
 FloatArray = NDArray[np.float64]
@@ -78,6 +78,36 @@ class Side(Enum):
         return self.value
 
 
+class Liquidity(Enum):
+    """Which side of the book a fill was on: it added liquidity or removed it.
+
+    A fill that rested and was hit *added* liquidity and is the maker; one that
+    crossed the spread *removed* it and is the taker. On a maker-taker venue the
+    first earns a rebate and the second pays a fee, so a venue's rebate cannot
+    be worked out from the fill without knowing which it was.
+    """
+
+    ADDED = "added"
+    REMOVED = "removed"
+
+    @classmethod
+    def parse(cls, value: str | Liquidity) -> Liquidity:
+        """Accept ``"added"``, ``"removed"``, and the exchange indicators ``"A"`` and ``"R"``."""
+        if isinstance(value, Liquidity):
+            return value
+        if not isinstance(value, str):
+            raise ValidationError(f"cannot interpret {value!r} as liquidity added or removed")
+        text = value.strip().lower()
+        if text in {"a", "added", "add", "maker"}:
+            return cls.ADDED
+        if text in {"r", "removed", "remove", "taker"}:
+            return cls.REMOVED
+        raise ValidationError(f"cannot interpret {value!r} as liquidity added or removed")
+
+    def __str__(self) -> str:
+        return self.value
+
+
 def _check_positive(name: str, value: float) -> float:
     if not math.isfinite(value):
         raise ValidationError(f"{name} must be finite, got {value!r}")
@@ -107,6 +137,10 @@ class Fill:
     ``commission`` because a negative commission is the sign mistake a fills
     file is most likely to contain, and it stays refused: a rebate has to be
     said to be one.
+
+    ``liquidity`` says whether the fill added liquidity or removed it, where
+    that is known. It is not checked against ``rebate``: an inverted venue pays
+    the taker, so a rebate on a fill that removed liquidity is not an error.
     """
 
     timestamp: datetime
@@ -115,12 +149,15 @@ class Fill:
     commission: float = 0.0
     venue: str | None = None
     rebate: float = 0.0
+    liquidity: Liquidity | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "quantity", _check_positive("fill quantity", self.quantity))
         object.__setattr__(self, "price", _check_positive("fill price", self.price))
         object.__setattr__(self, "commission", _check_non_negative("commission", self.commission))
         object.__setattr__(self, "rebate", _check_non_negative("rebate", self.rebate))
+        if self.liquidity is not None:
+            object.__setattr__(self, "liquidity", Liquidity.parse(self.liquidity))
 
     @property
     def notional(self) -> float:

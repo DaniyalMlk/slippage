@@ -256,7 +256,7 @@ from .transient import (
     residual_impact,
     transient_cost,
 )
-from .types import Bar, Fill, FloatArray, Floats, Order, Side
+from .types import Bar, Fill, FloatArray, Floats, Liquidity, Order, Side
 from .volume import (
     PovSchedule,
     VolumeProfile,
@@ -340,6 +340,7 @@ __all__ = [
     "InsufficientDataError",
     "LinearImpact",
     "LinearTemporaryFit",
+    "Liquidity",
     "LiquidityRegime",
     "Mandate",
     "MarginalLot",

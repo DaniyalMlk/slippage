@@ -219,6 +219,18 @@ class TcaReport:
         }
 
 
+def _scheduled_rebates(schedule: FeeSchedule, order: Order, order_id: str) -> float:
+    """The schedule's rebates on ``order``, refusing any a fill already records."""
+    for index, fill in enumerate(order.fills):
+        if fill.rebate > 0.0 and schedule.fill_rebate(fill) > 0.0:
+            raise ValidationError(
+                f"order {order_id!r}, fill {index}: it records a rebate of {fill.rebate!r} "
+                f"and the fee schedule credits venue {fill.venue!r} one too; give the rebate "
+                "on the fill or in the schedule, not both"
+            )
+    return schedule.order_rebates(order, order_id)
+
+
 def build_report(
     orders: Mapping[str, Order],
     bars: Mapping[str, BarSeries],
@@ -238,8 +250,11 @@ def build_report(
     are exclusive, because a flat rate beside a schedule would leave it unclear
     whether the flat rate is a broker commission on top of the venue fees or a
     fallback for venues the schedule does not list -- and the schedule already
-    has a ``default`` for the second. Unfilled remainders are marked at the last
-    close in the symbol's series.
+    has a ``default`` for the second. A schedule with ``rebates`` credits each
+    fill that added liquidity at a listed venue, in place of that venue's fee;
+    a fill there that already records its own ``rebate`` is refused, since
+    crediting both would count it twice. Unfilled remainders are marked at the
+    last close in the symbol's series.
     """
     if not math.isfinite(fees_per_share) or fees_per_share < 0.0:
         raise ValidationError(f"fees per share must be non-negative, got {fees_per_share!r}")
@@ -261,15 +276,18 @@ def build_report(
         series = bars.get(order.symbol)
         if series is None:
             raise ValidationError(f"order {order_id!r}: no bars for {order.symbol!r}")
+        rebates = 0.0
         if fee_schedule is None:
             fees = fees_per_share * order.filled_quantity
         else:
             fees = fee_schedule.order_fees(order, order_id, volumes)
+            rebates = _scheduled_rebates(fee_schedule, order, order_id)
         shortfall = shortfall_from_market(
             order,
             series,
             fees=fees,
             delay_basis=delay_basis,
+            rebates=rebates,
         )
         vwap_bps: float | None = None
         vwap_ex_own_bps: float | None = None

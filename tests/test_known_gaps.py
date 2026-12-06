@@ -35,12 +35,12 @@ from slippage import (
     Benchmark,
     FeeSchedule,
     Fill,
+    Liquidity,
     Order,
     Placement,
     Side,
     Tier,
     build_report,
-    implementation_shortfall,
 )
 from slippage.exceptions import ValidationError
 
@@ -75,37 +75,35 @@ def an_order(**kwargs: object) -> Order:
 # --- one predicate per line of the list ----------------------------------- #
 
 
-def a_venue_rebate_cannot_be_scheduled() -> None:
-    """A fill records the rebate it earned; nothing computes one from the venue.
+def scheduled_rebates_are_flat_and_go_to_the_maker() -> None:
+    """A schedule credits one rate per venue, and only to liquidity added.
 
-    The gap this replaced said a rebate could not be recorded at all, and its
-    predicate checked only that negative fees were refused. They still are --
-    a rebate is now its own credited field -- so that predicate went on passing
-    after the gap closed. This one pins the *shape* of both types the feature
-    would have to arrive through, so a rebate added to either under any name
-    fails it, rather than searching for one name.
+    Two earlier versions of this line were closed by features arriving under
+    names their predicates did not search for. So this one calls the schedule
+    to show both halves of the gap, and pins its parameters: a rebate tier or a
+    taker rebate added under any name fails it.
     """
     when = datetime(2024, 1, 2, 9, 32)
-    recorded = implementation_shortfall(
-        an_order(fills=(Fill(timestamp=when, quantity=100.0, price=10.0, rebate=0.5),)),
-        arrival_price=10.0,
-        final_price=10.0,
-    )
-    assert recorded.explicit == -0.5
+    schedule = FeeSchedule({"X": 0.003}, rebates={"X": 0.002})
+    assert set(inspect.signature(FeeSchedule).parameters) == {
+        "venues",
+        "default",
+        "tiers",
+        "rebates",
+    }
 
-    # A fill does not say which side of the book it was on, and only a fill that
-    # added liquidity earns a rebate.
-    assert field_names(Fill) == {"timestamp", "quantity", "price", "commission", "venue", "rebate"}
-    # A schedule prices venues, tiers and a default, all of them as charges.
-    assert set(inspect.signature(FeeSchedule).parameters) == {"venues", "default", "tiers"}
+    # Liquidity added earns the rebate in place of the fee...
+    maker = Fill(timestamp=when, quantity=100.0, price=10.0, venue="X", liquidity=Liquidity.ADDED)
+    assert schedule.fill_rebate(maker) == pytest.approx(0.2, abs=0.0)
+    # ...and liquidity removed pays the fee. An inverted venue, which pays the
+    # taker and charges the maker, has no way to be written down.
+    taker = Fill(timestamp=when, quantity=100.0, price=10.0, venue="X", liquidity=Liquidity.REMOVED)
+    assert schedule.fill_rebate(taker) == 0.0
+    assert schedule.fill_fee(taker) == pytest.approx(0.3, abs=0.0)
+
+    # A rebate is one number per venue; tiers of them are refused.
     with pytest.raises(ValidationError):
-        FeeSchedule(venues={"X": -0.002})
-    with pytest.raises(ValidationError):
-        FeeSchedule(venues={}, default=-0.002)
-    with pytest.raises(ValidationError):
-        Tier(threshold=0.0, per_share=-0.002)
-    # Non-negative rates go through, so the refusals are about the sign.
-    assert FeeSchedule(venues={"X": 0.002}).order_fees(an_order()) == pytest.approx(0.2, abs=0.0)
+        FeeSchedule({"X": 0.003}, rebates={"X": [Tier(threshold=0.0, per_share=0.002)]})  # type: ignore[dict-item]
 
 
 def there_is_no_auction_price() -> None:
@@ -155,7 +153,10 @@ def fill_probability_is_a_barrier_not_a_queue() -> None:
 #: true. The text is the line's leading sentence, bold in the document, which is
 #: what a reader scanning the list actually takes in.
 GAPS: tuple[tuple[str, Callable[[], None]], ...] = (
-    ("A venue's rebate cannot be scheduled.", a_venue_rebate_cannot_be_scheduled),
+    (
+        "A schedule's rebates are flat and go to the maker.",
+        scheduled_rebates_are_flat_and_go_to_the_maker,
+    ),
     ("There is no auction price.", there_is_no_auction_price),
     ("One currency.", there_is_one_currency),
     ("No quote or tick data.", there_is_no_quote_or_tick_data),

@@ -181,6 +181,18 @@ broker commission on top of venue fees belongs on each fill's `commission`. In P
 `build_report(orders, bars, fee_schedule=FeeSchedule({...}, default=..., tiers=...))`,
 with `Tier(threshold, per_share)` steps and `fee_volumes=` for the period.
 
+A maker-taker venue pays for liquidity added. `"rebates": {"XNAS": 0.0020}`
+credits a fill that added liquidity there, in place of the venue's fee, and
+charges one that removed it as before; which it was comes from the fills
+file's optional `liquidity` column (`added` or `removed`, or the exchange
+indicators `A` and `R`). A fill at a rebate venue with no flag is refused
+rather than guessed, since either guess moves the book by the fee plus the
+rebate on that fill. A rebate the schedule cannot express, such as an
+inverted venue's, goes on the fill as its `rebate` instead, and a fill that
+carries its own rebate where the schedule would credit one is refused rather
+than counted twice. The credit is the report's `rebates` component, so
+`explicit` can come out negative on a book that mostly made liquidity.
+
 ```bash
 slippage schedule --quantity 1000000 --horizon 5 --periods 5 --volatility 0.95 \
     --gamma 2.5e-7 --eta 2.5e-6 --epsilon 0.0625 --risk-aversion 1e-6 \
@@ -1757,11 +1769,11 @@ from adapting. The list below is the other thing: what is simply not here.
 point or asserting the shape of a public type. A line that stops being true
 fails, and so does a line that stops being here.
 
-- **A venue's rebate cannot be scheduled.** A rebate a fill earned is recorded
-  on it, as `Fill.rebate`, and credited against the explicit costs. But a
-  `Fill` does not say whether it added or removed liquidity, and a
-  `FeeSchedule` prices every venue, tier and default as a charge, so a book's
-  rebates cannot be worked out from where it traded.
+- **A schedule's rebates are flat and go to the maker.**
+  `FeeSchedule(rebates=...)` credits one per-share rate per venue to fills that
+  added liquidity, in place of the fee. Rebate tiers cannot be written down,
+  and neither can an inverted venue, which pays the taker and charges the
+  maker; a rebate from either has to be recorded on the fill, as `Fill.rebate`.
 - **There is no auction price.** `Benchmark.OPEN` and `Benchmark.CLOSE` read a
   bar's open and close, so a market-on-close order is scored against the
   continuous close rather than the closing print.

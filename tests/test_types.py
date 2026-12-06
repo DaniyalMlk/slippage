@@ -6,7 +6,7 @@ import pytest
 from conftest import minute
 
 from slippage.exceptions import ValidationError
-from slippage.types import Bar, Fill, Order, Side
+from slippage.types import Bar, Fill, Liquidity, Order, Side
 
 
 class TestSide:
@@ -70,6 +70,41 @@ class TestFill:
         """A rebate is its own field so that a negative commission stays refused."""
         with pytest.raises(ValidationError, match="rebate"):
             Fill(timestamp=minute(0), quantity=1.0, price=10.0, rebate=rebate)
+
+    def test_liquidity_is_unknown_unless_given(self) -> None:
+        assert Fill(timestamp=minute(0), quantity=1.0, price=10.0).liquidity is None
+
+    @pytest.mark.parametrize(
+        "given, expected",
+        [
+            ("added", Liquidity.ADDED),
+            ("A", Liquidity.ADDED),
+            (" maker ", Liquidity.ADDED),
+            ("REMOVED", Liquidity.REMOVED),
+            ("r", Liquidity.REMOVED),
+            ("taker", Liquidity.REMOVED),
+            (Liquidity.REMOVED, Liquidity.REMOVED),
+        ],
+    )
+    def test_liquidity_is_parsed(self, given: str | Liquidity, expected: Liquidity) -> None:
+        fill = Fill(timestamp=minute(0), quantity=1.0, price=10.0, liquidity=given)  # type: ignore[arg-type]
+        assert fill.liquidity is expected
+
+    @pytest.mark.parametrize("given", ["", "x", "both", 1])
+    def test_unreadable_liquidity_is_refused(self, given: object) -> None:
+        with pytest.raises(ValidationError, match="liquidity"):
+            Fill(timestamp=minute(0), quantity=1.0, price=10.0, liquidity=given)  # type: ignore[arg-type]
+
+    def test_a_rebate_on_a_fill_that_removed_liquidity_is_allowed(self) -> None:
+        """An inverted venue pays the taker; refusing this would be wrong, not careful."""
+        fill = Fill(
+            timestamp=minute(0),
+            quantity=100.0,
+            price=10.0,
+            rebate=0.1,
+            liquidity=Liquidity.REMOVED,
+        )
+        assert fill.rebate == 0.1
 
     def test_a_rebate_does_not_change_notional(self) -> None:
         fill = Fill(timestamp=minute(0), quantity=100.0, price=25.0, rebate=2.0)

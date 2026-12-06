@@ -28,7 +28,7 @@ from typing import TypeVar
 from .exceptions import SlippageError, ValidationError
 from .fees import FeeSchedule, Tier
 from .series import BarSeries
-from .types import Bar, Fill, Order, Side
+from .types import Bar, Fill, Liquidity, Order, Side
 
 __all__ = [
     "BAR_COLUMNS",
@@ -99,6 +99,13 @@ def load_orders(orders_path: str | Path, fills_path: str | Path) -> dict[str, Or
                 ),
                 venue=row.get("venue") or None,
                 rebate=_field(fills_file, line, row, "rebate", lambda s: float(s) if s else 0.0),
+                liquidity=_field(
+                    fills_file,
+                    line,
+                    row,
+                    "liquidity",
+                    lambda s: Liquidity.parse(s) if s else None,
+                ),
             )
         except ValidationError as error:
             raise InputError(f"{fills_file}:{line}: {error}") from None
@@ -180,10 +187,18 @@ def write_orders(
             )
     with Path(fills_path).open("w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
-        # The rebate column is written only when some fill earned one, so a book
-        # without rebates round-trips to the same file as before.
-        rebated = any(f.rebate for order in orders.values() for f in order.fills)
-        writer.writerow([*FILL_COLUMNS, "commission", *(("rebate",) if rebated else ())])
+        # Optional columns are written only when some fill uses them, so a book
+        # without venues or rebates round-trips to the same file as before.
+        fills = [f for order in orders.values() for f in order.fills]
+        venued = any(f.venue is not None for f in fills)
+        rebated = any(f.rebate for f in fills)
+        flagged = any(f.liquidity is not None for f in fills)
+        optional = (
+            *(("venue",) if venued else ()),
+            *(("rebate",) if rebated else ()),
+            *(("liquidity",) if flagged else ()),
+        )
+        writer.writerow([*FILL_COLUMNS, "commission", *optional])
         for order_id, order in orders.items():
             for fill in order.fills:
                 writer.writerow(
@@ -193,7 +208,9 @@ def write_orders(
                         repr(fill.quantity),
                         repr(fill.price),
                         repr(fill.commission),
+                        *((fill.venue or "",) if venued else ()),
                         *((repr(fill.rebate),) if rebated else ()),
+                        *((fill.liquidity.value if fill.liquidity else "",) if flagged else ()),
                     ]
                 )
 
@@ -228,8 +245,10 @@ def load_fee_schedule(path: str | Path) -> FeeSchedule:
     """Read a fee schedule from JSON.
 
     The document is ``{"venues": {name: rate}, "tiers": {name: [[threshold,
-    rate], ...]}, "default": rate}``, every key optional. A tier is a pair: the
-    shares at the venue from which it applies, and its per-share fee. Without a
+    rate], ...]}, "default": rate, "rebates": {name: rate}}``, every key
+    optional. A tier is a pair: the shares at the venue from which it applies,
+    and its per-share fee. A rebate is paid per share for liquidity added at the
+    venue, in place of its fee. Without a
     ``default`` a fill at an unlisted venue is refused when the schedule is
     applied. Any other key is refused here, so a misspelt ``"defualt"`` cannot
     silently leave the schedule without one.
@@ -241,14 +260,17 @@ def load_fee_schedule(path: str | Path) -> FeeSchedule:
         raise InputError(f"{file}: not valid JSON: {error.msg} at line {error.lineno}") from None
     if not isinstance(document, dict):
         raise InputError(f"{file}: a fee schedule is a JSON object, got {type(document).__name__}")
-    unknown = sorted(set(document) - {"venues", "tiers", "default"})
+    unknown = sorted(set(document) - {"venues", "tiers", "default", "rebates"})
     if unknown:
         raise InputError(
-            f"{file}: unknown key(s) {unknown}; expected 'venues', 'tiers' and 'default'"
+            f"{file}: unknown key(s) {unknown}; expected 'venues', 'tiers', 'default' and 'rebates'"
         )
     venues = document.get("venues", {})
     if not isinstance(venues, dict):
         raise InputError(f"{file}: 'venues' must be an object mapping venue to rate")
+    rebates = document.get("rebates")
+    if rebates is not None and not isinstance(rebates, dict):
+        raise InputError(f"{file}: 'rebates' must be an object mapping venue to rate")
     tiers_document = document.get("tiers", {})
     if not isinstance(tiers_document, dict):
         raise InputError(f"{file}: 'tiers' must be an object mapping venue to a list of tiers")
@@ -264,6 +286,8 @@ def load_fee_schedule(path: str | Path) -> FeeSchedule:
                         f"{file}: a tier at {venue!r} is a [threshold, rate] pair, got {step!r}"
                     )
                 tiers[venue].append(Tier(step[0], step[1]))
-        return FeeSchedule(venues, default=document.get("default"), tiers=tiers or None)
+        return FeeSchedule(
+            venues, default=document.get("default"), tiers=tiers or None, rebates=rebates
+        )
     except ValidationError as error:
         raise InputError(f"{file}: {error}") from None

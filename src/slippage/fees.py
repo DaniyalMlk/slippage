@@ -26,10 +26,14 @@ caller supplies, when the book is not the whole billing period -- and one more
 share that crosses a threshold can lower the total fee. That is the schedule
 behaving correctly, not a discontinuity to smooth over.
 
-Rates are non-negative. A maker rebate is a negative fee, and the measurement
-side of this library refuses a negative explicit cost everywhere -- see the
-known gaps in the README -- so a schedule refuses one too rather than being the
-single entry point where a rebate could be recorded.
+**A maker rebate replaces the fee; it is not a negative one.** Every rate here
+is non-negative, as every explicit cost is across the library. ``rebates``
+maps a venue to what it pays per share for liquidity added, and a fill there
+that added liquidity earns that rebate *instead of* the venue's fee; one that
+removed liquidity pays the fee as before. A fill at a rebate venue that does
+not say which it did is refused rather than guessed, for the reason an
+unlisted venue is: either guess moves the book's explicit cost by the fee plus
+the rebate on that fill, and nothing in the report would show it.
 """
 
 from __future__ import annotations
@@ -41,7 +45,7 @@ from itertools import pairwise
 from types import MappingProxyType
 
 from .exceptions import ValidationError
-from .types import Fill, Order
+from .types import Fill, Liquidity, Order
 
 __all__ = [
     "FeeSchedule",
@@ -118,12 +122,16 @@ class FeeSchedule:
     charged per executed share there. ``tiers`` maps a venue to volume tiers
     instead; a venue may appear in one mapping or the other, not both.
     ``default`` prices a fill with no venue or with one neither mapping names;
-    leave it ``None`` to have such a fill refused instead.
+    leave it ``None`` to have such a fill refused instead. ``rebates`` maps a
+    venue to the per-share rebate a fill there earns by adding liquidity, in
+    place of the fee; a venue may have a rebate whether its fee is flat, tiered
+    or the default.
     """
 
     venues: Mapping[str, float]
     default: float | None = None
     tiers: Mapping[str, Sequence[Tier]] | None = None
+    rebates: Mapping[str, float] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.venues, Mapping):
@@ -146,8 +154,17 @@ class FeeSchedule:
             raise ValidationError("a fee schedule needs at least one venue or a default")
         if self.default is not None:
             object.__setattr__(self, "default", _rate("the default fee", self.default))
+        credited: dict[str, float] = {}
+        if self.rebates is not None:
+            if not isinstance(self.rebates, Mapping):
+                raise ValidationError(
+                    f"rebates must be a mapping, got {type(self.rebates).__name__}"
+                )
+            for venue, value in self.rebates.items():
+                credited[_venue_name(venue)] = _rate(f"the rebate at {venue!r}", value)
         object.__setattr__(self, "venues", MappingProxyType(checked))
         object.__setattr__(self, "tiers", MappingProxyType(tiered))
+        object.__setattr__(self, "rebates", MappingProxyType(credited))
 
     def __hash__(self) -> int:
         tiers = self.tiers or {}
@@ -156,6 +173,7 @@ class FeeSchedule:
                 tuple(sorted(self.venues.items())),
                 self.default,
                 tuple(sorted((venue, tuple(steps)) for venue, steps in tiers.items())),
+                tuple(sorted((self.rebates or {}).items())),
             )
         )
 
@@ -209,13 +227,35 @@ class FeeSchedule:
                     volumes[fill.venue] += fill.quantity
         return volumes
 
+    def _earns_rebate(self, fill: Fill) -> bool:
+        """Whether ``fill`` is at a rebate venue and added liquidity there."""
+        rebates = self.rebates or {}
+        if fill.venue is None or fill.venue not in rebates:
+            return False
+        if fill.liquidity is None:
+            raise ValidationError(
+                f"venue {fill.venue!r} pays a rebate for liquidity added, and the fill does "
+                "not say whether it added liquidity or removed it"
+            )
+        return fill.liquidity is Liquidity.ADDED
+
     def fill_fee(self, fill: Fill, volumes: Mapping[str, float] | None = None) -> float:
         """The fee on one fill: its quantity at its venue's rate.
 
-        ``volumes`` supplies the billing period's shares at each tiered venue.
+        ``volumes`` supplies the billing period's shares at each tiered venue. A
+        fill that earns its venue's rebate pays no fee; see :meth:`fill_rebate`.
         """
+        if self._earns_rebate(fill):
+            return 0.0
         volume = None if volumes is None or fill.venue is None else volumes.get(fill.venue)
         return self.per_share(fill.venue, volume) * fill.quantity
+
+    def fill_rebate(self, fill: Fill) -> float:
+        """The rebate one fill earns: its quantity at its venue's rebate, if it added liquidity."""
+        if not self._earns_rebate(fill):
+            return 0.0
+        assert fill.venue is not None
+        return (self.rebates or {})[fill.venue] * fill.quantity
 
     def order_fees(
         self, order: Order, order_id: str = "", volumes: Mapping[str, float] | None = None
@@ -230,9 +270,26 @@ class FeeSchedule:
             try:
                 total += self.fill_fee(fill, volumes)
             except ValidationError as error:
-                label = f"order {order_id!r}" if order_id else "an order"
-                raise ValidationError(f"{label}, fill {index}: {error}") from None
+                raise ValidationError(f"{_label(order_id)}, fill {index}: {error}") from None
         return total
+
+    def order_rebates(self, order: Order, order_id: str = "") -> float:
+        """The total rebate the schedule credits on an order's fills.
+
+        ``order_id`` only labels the error when a fill at a rebate venue does
+        not say which side of the book it was on.
+        """
+        total = 0.0
+        for index, fill in enumerate(order.fills):
+            try:
+                total += self.fill_rebate(fill)
+            except ValidationError as error:
+                raise ValidationError(f"{_label(order_id)}, fill {index}: {error}") from None
+        return total
+
+
+def _label(order_id: str) -> str:
+    return f"order {order_id!r}" if order_id else "an order"
 
 
 def billing_volumes(
