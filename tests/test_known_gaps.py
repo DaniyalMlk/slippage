@@ -93,9 +93,8 @@ def a_venue_rebate_cannot_be_scheduled() -> None:
     )
     assert recorded.explicit == -0.5
 
-    # A fill does not say which side of the book it was on, and only a fill that
-    # added liquidity earns a rebate.
-    assert field_names(Fill) == {"timestamp", "quantity", "price", "commission", "venue", "rebate"}
+    # A fill can say which side of the book it was on, but nothing reads it.
+    assert "liquidity" in field_names(Fill)
     # A schedule prices venues, tiers and a default, all of them as charges.
     assert set(inspect.signature(FeeSchedule).parameters) == {"venues", "default", "tiers"}
     with pytest.raises(ValidationError):
