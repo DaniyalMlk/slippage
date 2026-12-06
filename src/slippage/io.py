@@ -28,7 +28,7 @@ from typing import TypeVar
 from .exceptions import SlippageError, ValidationError
 from .fees import FeeSchedule, Tier
 from .series import BarSeries
-from .types import Bar, Fill, Order, Side
+from .types import Bar, Fill, Liquidity, Order, Side
 
 __all__ = [
     "BAR_COLUMNS",
@@ -99,6 +99,13 @@ def load_orders(orders_path: str | Path, fills_path: str | Path) -> dict[str, Or
                 ),
                 venue=row.get("venue") or None,
                 rebate=_field(fills_file, line, row, "rebate", lambda s: float(s) if s else 0.0),
+                liquidity=_field(
+                    fills_file,
+                    line,
+                    row,
+                    "liquidity",
+                    lambda s: Liquidity.parse(s) if s else None,
+                ),
             )
         except ValidationError as error:
             raise InputError(f"{fills_file}:{line}: {error}") from None
@@ -185,7 +192,12 @@ def write_orders(
         fills = [f for order in orders.values() for f in order.fills]
         venued = any(f.venue is not None for f in fills)
         rebated = any(f.rebate for f in fills)
-        optional = (*(("venue",) if venued else ()), *(("rebate",) if rebated else ()))
+        flagged = any(f.liquidity is not None for f in fills)
+        optional = (
+            *(("venue",) if venued else ()),
+            *(("rebate",) if rebated else ()),
+            *(("liquidity",) if flagged else ()),
+        )
         writer.writerow([*FILL_COLUMNS, "commission", *optional])
         for order_id, order in orders.items():
             for fill in order.fills:
@@ -198,6 +210,7 @@ def write_orders(
                         repr(fill.commission),
                         *((fill.venue or "",) if venued else ()),
                         *((repr(fill.rebate),) if rebated else ()),
+                        *((fill.liquidity.value if fill.liquidity else "",) if flagged else ()),
                     ]
                 )
 

@@ -9,7 +9,7 @@ import pytest
 from slippage.fees import FeeSchedule
 from slippage.io import InputError, load_bars, load_orders, write_bars, write_orders
 from slippage.synthetic import synthetic_book
-from slippage.types import Fill, Order, Side
+from slippage.types import Fill, Liquidity, Order, Side
 
 ORDERS = """order_id,symbol,side,quantity,decision_time,arrival_time,decision_price
 A1,ACME,buy,1000,2026-03-02T09:30:00,2026-03-02T09:31:00,50.00
@@ -159,3 +159,42 @@ def test_a_book_without_venues_writes_no_venue_column(tmp_path: Path) -> None:
     write_orders(book.orders, tmp_path / "o.csv", tmp_path / "f.csv")
     header = (tmp_path / "f.csv").read_text(encoding="utf-8").splitlines()[0]
     assert header == "order_id,timestamp,quantity,price,commission"
+
+
+def test_liquidity_round_trips_and_reads_exchange_indicators(tmp_path: Path) -> None:
+    when = datetime(2026, 3, 2, 9, 31)
+    order = Order(
+        symbol="ACME",
+        side=Side.SELL,
+        quantity=300.0,
+        decision_time=when,
+        arrival_time=when,
+        fills=(
+            Fill(timestamp=when, quantity=100.0, price=50.0, liquidity=Liquidity.ADDED),
+            Fill(timestamp=when, quantity=100.0, price=50.0),
+            Fill(timestamp=when, quantity=100.0, price=50.0, liquidity=Liquidity.REMOVED),
+        ),
+    )
+    write_orders({"a": order}, tmp_path / "o.csv", tmp_path / "f.csv")
+    header = (tmp_path / "f.csv").read_text(encoding="utf-8").splitlines()[0]
+    assert header.endswith(",commission,liquidity")
+    assert load_orders(tmp_path / "o.csv", tmp_path / "f.csv") == {"a": order}
+
+    (tmp_path / "f.csv").write_text(
+        "order_id,timestamp,quantity,price,liquidity\n"
+        "a,2026-03-02T09:31:00,100,50,A\n"
+        "a,2026-03-02T09:31:00,100,50,R\n",
+        encoding="utf-8",
+    )
+    back = load_orders(tmp_path / "o.csv", tmp_path / "f.csv")["a"]
+    assert [f.liquidity for f in back.fills] == [Liquidity.ADDED, Liquidity.REMOVED]
+
+
+def test_unreadable_liquidity_is_refused_with_its_line(tmp_path: Path) -> None:
+    (tmp_path / "o.csv").write_text(ORDERS, encoding="utf-8")
+    (tmp_path / "f.csv").write_text(
+        "order_id,timestamp,quantity,price,liquidity\na1,2026-03-02T09:32:00,400,50.05,X\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(InputError, match=r"f\.csv:2: bad liquidity 'X'"):
+        load_orders(tmp_path / "o.csv", tmp_path / "f.csv")
