@@ -52,7 +52,7 @@ __all__ = [
 OUTLIER_THRESHOLD = 3.5
 """Iglewicz and Hoaglin's recommended cut-off for the modified z-score."""
 
-COMPONENTS = ("delay", "trading", "opportunity", "commission", "fees")
+COMPONENTS = ("delay", "trading", "opportunity", "commission", "fees", "rebates")
 
 
 @dataclass(frozen=True)

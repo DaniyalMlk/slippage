@@ -36,6 +36,7 @@ BY_HAND = {
     "opportunity": 3_000 * (50.50 - 50.10),
     "commission": 70.0,
     "fees": 5.0,
+    "rebates": 0.0,  # no fill here added liquidity, so none was earned
 }
 
 

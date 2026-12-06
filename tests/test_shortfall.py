@@ -83,7 +83,14 @@ class TestWorkedExample:
         result = implementation_shortfall(worked_order(side), fees=5.0, **worked_prices(side))
         bps = result.components_bps()
         assert bps == pytest.approx(
-            {"delay": 20.0, "trading": 22.0, "opportunity": 24.0, "commission": 1.4, "fees": 0.1}
+            {
+                "delay": 20.0,
+                "trading": 22.0,
+                "opportunity": 24.0,
+                "commission": 1.4,
+                "fees": 0.1,
+                "rebates": 0.0,
+            }
         )
         assert sum(bps.values()) == pytest.approx(result.total_bps)
 
