@@ -1792,16 +1792,24 @@ fails, and so does a line that stops being here.
 |---|---|
 | `types`, `series`, `benchmarks`, `costs` | orders, fills, bars, benchmark prices and the sign convention |
 | `shortfall`, `report` | implementation shortfall, fill attribution, book-level TCA and outliers |
+| `fees` | per-share fees by venue, volume tiers, and maker rebates for liquidity added |
+| `reversion` | what the price did after the order finished: mark-outs, reversion and its decay profile |
+| `spread` | the spread estimated from bars (Roll, Corwin–Schultz, Abdi–Ranaldo) and scored against simulated quotes |
 | `impact`, `calibration` | impact models, schedule costs and fitting them to executions |
+| `transient` | impact that decays at a rate: decay kernels, the optimal schedule under them, and the manipulation round trip |
 | `execution` | Almgren–Chriss trajectories, the efficient frontier, half-life sensitivities |
+| `robustness` | what a schedule built on the wrong parameters costs, and the urgency that is robust to it |
+| `alpha` | optimal execution against a price forecast |
+| `capacity` | the size at which executing the trade consumes the reason for it: break-even horizons and the capacity curve |
 | `basket` | the multi-asset liquidation, its eigen-directions, and the leg-by-leg comparison |
 | `scheduling` | the constrained dynamic programme and its re-optimisation policy |
+| `adaptive` | adapting a schedule to the liquidity it finds, and what adapting is worth |
 | `volume`, `simulate` | volume profiles, TWAP/VWAP/POV schedules and Monte Carlo costs |
 | `placement` | resting a limit order against crossing: fill probability, adverse selection and the cost of each |
 | `routing` | splitting one order across venues: the exact fill distribution, the marginal value of a posted lot, and the router |
 | `tracking` | VWAP tracking error, its irreducible floor, and the trade-off against impact |
 | `io`, `cli`, `synthetic` | CSV input and output, the `slippage` command, synthetic books |
-
+| `exceptions` | the error hierarchy, rooted at `SlippageError` |
 
 ## Conventions
 
