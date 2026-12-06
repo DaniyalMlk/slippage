@@ -245,8 +245,10 @@ def load_fee_schedule(path: str | Path) -> FeeSchedule:
     """Read a fee schedule from JSON.
 
     The document is ``{"venues": {name: rate}, "tiers": {name: [[threshold,
-    rate], ...]}, "default": rate}``, every key optional. A tier is a pair: the
-    shares at the venue from which it applies, and its per-share fee. Without a
+    rate], ...]}, "default": rate, "rebates": {name: rate}}``, every key
+    optional. A tier is a pair: the shares at the venue from which it applies,
+    and its per-share fee. A rebate is paid per share for liquidity added at the
+    venue, in place of its fee. Without a
     ``default`` a fill at an unlisted venue is refused when the schedule is
     applied. Any other key is refused here, so a misspelt ``"defualt"`` cannot
     silently leave the schedule without one.
@@ -258,14 +260,17 @@ def load_fee_schedule(path: str | Path) -> FeeSchedule:
         raise InputError(f"{file}: not valid JSON: {error.msg} at line {error.lineno}") from None
     if not isinstance(document, dict):
         raise InputError(f"{file}: a fee schedule is a JSON object, got {type(document).__name__}")
-    unknown = sorted(set(document) - {"venues", "tiers", "default"})
+    unknown = sorted(set(document) - {"venues", "tiers", "default", "rebates"})
     if unknown:
         raise InputError(
-            f"{file}: unknown key(s) {unknown}; expected 'venues', 'tiers' and 'default'"
+            f"{file}: unknown key(s) {unknown}; expected 'venues', 'tiers', 'default' and 'rebates'"
         )
     venues = document.get("venues", {})
     if not isinstance(venues, dict):
         raise InputError(f"{file}: 'venues' must be an object mapping venue to rate")
+    rebates = document.get("rebates")
+    if rebates is not None and not isinstance(rebates, dict):
+        raise InputError(f"{file}: 'rebates' must be an object mapping venue to rate")
     tiers_document = document.get("tiers", {})
     if not isinstance(tiers_document, dict):
         raise InputError(f"{file}: 'tiers' must be an object mapping venue to a list of tiers")
@@ -281,6 +286,8 @@ def load_fee_schedule(path: str | Path) -> FeeSchedule:
                         f"{file}: a tier at {venue!r} is a [threshold, rate] pair, got {step!r}"
                     )
                 tiers[venue].append(Tier(step[0], step[1]))
-        return FeeSchedule(venues, default=document.get("default"), tiers=tiers or None)
+        return FeeSchedule(
+            venues, default=document.get("default"), tiers=tiers or None, rebates=rebates
+        )
     except ValidationError as error:
         raise InputError(f"{file}: {error}") from None

@@ -17,14 +17,18 @@ Fees 2.50, rebates 2.40.
 
 from __future__ import annotations
 
+import io
 import json
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytest
 from conftest import make_bar
 
 from slippage import FeeSchedule, Fill, Liquidity, Order, Side, Tier
+from slippage.cli import main
 from slippage.exceptions import ValidationError
+from slippage.io import InputError, load_fee_schedule, write_bars, write_orders
 from slippage.report import build_report
 from slippage.series import BarSeries
 from slippage.shortfall import implementation_shortfall
@@ -211,3 +215,75 @@ class TestShortfallArgument:
     def test_a_negative_one_is_refused(self) -> None:
         with pytest.raises(ValidationError, match="rebates"):
             implementation_shortfall(worked(), arrival_price=20.0, final_price=20.0, rebates=-0.5)
+
+
+class TestFiles:
+    def test_the_json_schedule_reads_rebates(self, tmp_path: Path) -> None:
+        path = tmp_path / "fees.json"
+        path.write_text(
+            json.dumps({"venues": {"XNAS": 0.0030, "ARCX": 0.0025}, "rebates": {"XNAS": 0.0020}}),
+            encoding="utf-8",
+        )
+        assert load_fee_schedule(path) == SCHEDULE
+
+    @pytest.mark.parametrize(
+        "rebates, message",
+        [([["XNAS", 0.002]], "'rebates' must be an object"), ({"XNAS": -0.002}, "rebate")],
+    )
+    def test_a_bad_rebates_entry_names_the_file(
+        self, tmp_path: Path, rebates: object, message: str
+    ) -> None:
+        path = tmp_path / "fees.json"
+        path.write_text(json.dumps({"venues": {"XNAS": 0.003}, "rebates": rebates}))
+        with pytest.raises(InputError, match=message) as raised:
+            load_fee_schedule(path)
+        assert "fees.json" in str(raised.value)
+
+    def test_the_tca_command_credits_the_rebates_end_to_end(self, tmp_path: Path) -> None:
+        write_orders({"o": worked()}, tmp_path / "orders.csv", tmp_path / "fills.csv")
+        write_bars(BARS, tmp_path / "bars.csv")
+        (tmp_path / "fees.json").write_text(
+            json.dumps({"venues": {"XNAS": 0.0030, "ARCX": 0.0025}, "rebates": {"XNAS": 0.0020}}),
+            encoding="utf-8",
+        )
+        out = io.StringIO()
+        code = main(
+            [
+                "tca",
+                "--json",
+                "--orders", str(tmp_path / "orders.csv"),
+                "--fills", str(tmp_path / "fills.csv"),
+                "--bars", str(tmp_path / "bars.csv"),
+                "--fee-schedule", str(tmp_path / "fees.json"),
+            ],
+            out=out,
+        )  # fmt: skip
+        assert code == 0
+        components = json.loads(out.getvalue())["total"]["components"]
+        assert components["fees"] == pytest.approx(2.50, rel=1e-12, abs=0.0)
+        assert components["rebates"] == pytest.approx(-2.40, rel=1e-12, abs=0.0)
+
+    def test_an_unflagged_fill_is_an_error_message_and_not_a_traceback(
+        self, tmp_path: Path
+    ) -> None:
+        write_orders(
+            {"o": worked(fill(1, "XNAS", 100.0, None))},
+            tmp_path / "orders.csv",
+            tmp_path / "fills.csv",
+        )
+        write_bars(BARS, tmp_path / "bars.csv")
+        (tmp_path / "fees.json").write_text(
+            json.dumps({"venues": {"XNAS": 0.003}, "rebates": {"XNAS": 0.002}}), encoding="utf-8"
+        )
+        out = io.StringIO()
+        code = main(
+            [
+                "tca",
+                "--orders", str(tmp_path / "orders.csv"),
+                "--fills", str(tmp_path / "fills.csv"),
+                "--bars", str(tmp_path / "bars.csv"),
+                "--fee-schedule", str(tmp_path / "fees.json"),
+            ],
+            out=out,
+        )  # fmt: skip
+        assert code != 0
