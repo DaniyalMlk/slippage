@@ -9,6 +9,7 @@ must leave every implicit component alone and lower the total to ``3,375 - r``.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 from conftest import make_bar
@@ -17,6 +18,7 @@ from hypothesis import strategies as st
 from test_shortfall import worked_order, worked_prices
 
 from slippage.exceptions import ValidationError
+from slippage.io import InputError, load_orders, write_orders
 from slippage.report import COMPONENTS, build_report
 from slippage.series import BarSeries
 from slippage.shortfall import implementation_shortfall, shortfall_from_totals
@@ -175,3 +177,32 @@ class TestReport:
         report = build_report({"a": rebated_order()}, self.bars()).to_dict()
         assert report["total"]["components"]["rebates"] == -14.0  # type: ignore[index]
         json.dumps(report, allow_nan=False)
+
+
+class TestFiles:
+    def test_rebates_round_trip_through_csv(self, tmp_path: Path) -> None:
+        orders = {"a": rebated_order(), "b": worked_order(Side.SELL)}
+        write_orders(orders, tmp_path / "orders.csv", tmp_path / "fills.csv")
+        header = (tmp_path / "fills.csv").read_text(encoding="utf-8").splitlines()[0]
+        assert header.endswith(",commission,rebate")
+        back = load_orders(tmp_path / "orders.csv", tmp_path / "fills.csv")
+        assert back["a"].total_rebate == 14.0
+        assert back["b"].total_rebate == 0.0
+
+    def test_a_book_without_rebates_writes_no_rebate_column(self, tmp_path: Path) -> None:
+        write_orders({"a": worked_order()}, tmp_path / "orders.csv", tmp_path / "fills.csv")
+        header = (tmp_path / "fills.csv").read_text(encoding="utf-8").splitlines()[0]
+        assert "rebate" not in header
+
+    def test_a_negative_rebate_in_a_file_is_refused_with_its_line(self, tmp_path: Path) -> None:
+        (tmp_path / "orders.csv").write_text(
+            "order_id,symbol,side,quantity,decision_time,arrival_time\n"
+            "a,ACME,buy,100,2026-03-02T09:30:00,2026-03-02T09:31:00\n",
+            encoding="utf-8",
+        )
+        (tmp_path / "fills.csv").write_text(
+            "order_id,timestamp,quantity,price,rebate\na,2026-03-02T09:32:00,100,50.0,-0.2\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(InputError, match=r"fills\.csv:2: rebate must be non-negative"):
+            load_orders(tmp_path / "orders.csv", tmp_path / "fills.csv")
