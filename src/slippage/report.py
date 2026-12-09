@@ -219,16 +219,18 @@ class TcaReport:
         }
 
 
-def _scheduled_rebates(schedule: FeeSchedule, order: Order, order_id: str) -> float:
+def _scheduled_rebates(
+    schedule: FeeSchedule, order: Order, order_id: str, volumes: Mapping[str, float] | None
+) -> float:
     """The schedule's rebates on ``order``, refusing any a fill already records."""
     for index, fill in enumerate(order.fills):
-        if fill.rebate > 0.0 and schedule.fill_rebate(fill) > 0.0:
+        if fill.rebate > 0.0 and schedule.fill_rebate(fill, volumes) > 0.0:
             raise ValidationError(
                 f"order {order_id!r}, fill {index}: it records a rebate of {fill.rebate!r} "
                 f"and the fee schedule credits venue {fill.venue!r} one too; give the rebate "
                 "on the fill or in the schedule, not both"
             )
-    return schedule.order_rebates(order, order_id)
+    return schedule.order_rebates(order, order_id, volumes)
 
 
 def build_report(
@@ -281,7 +283,7 @@ def build_report(
             fees = fees_per_share * order.filled_quantity
         else:
             fees = fee_schedule.order_fees(order, order_id, volumes)
-            rebates = _scheduled_rebates(fee_schedule, order, order_id)
+            rebates = _scheduled_rebates(fee_schedule, order, order_id, volumes)
         shortfall = shortfall_from_market(
             order,
             series,

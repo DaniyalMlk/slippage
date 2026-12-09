@@ -41,6 +41,11 @@ named in ``inverted`` credits its rebate to a fill that removed liquidity and
 charges its fee to one that added it. It must have a rebate: an inverted venue
 with nothing to pay the taker is an ordinary venue, and naming it would
 change nothing except the reader's understanding of the schedule.
+
+**A rebate can be tiered as a fee can.** ``rebate_tiers`` maps a venue to
+:class:`Tier` steps of rebate, read the way fee tiers are: against the shares
+the venue traded over the billing period, all of them, and applying to every
+share. A venue's rebate is flat or tiered, not both.
 """
 
 from __future__ import annotations
@@ -134,7 +139,8 @@ class FeeSchedule:
     place of the fee; a venue may have a rebate whether its fee is flat, tiered
     or the default. ``inverted`` names the venues whose rebate goes to
     liquidity removed and whose fee is charged on liquidity added; each must
-    have a rebate.
+    have a rebate. ``rebate_tiers`` maps a venue to volume tiers of rebate
+    instead of one rate; a venue may appear in ``rebates`` or here, not both.
     """
 
     venues: Mapping[str, float]
@@ -142,6 +148,7 @@ class FeeSchedule:
     tiers: Mapping[str, Sequence[Tier]] | None = None
     rebates: Mapping[str, float] | None = None
     inverted: Collection[str] | None = None
+    rebate_tiers: Mapping[str, Sequence[Tier]] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.venues, Mapping):
@@ -172,6 +179,20 @@ class FeeSchedule:
                 )
             for venue, value in self.rebates.items():
                 credited[_venue_name(venue)] = _rate(f"the rebate at {venue!r}", value)
+        rebate_tiered: dict[str, tuple[Tier, ...]] = {}
+        if self.rebate_tiers is not None:
+            if not isinstance(self.rebate_tiers, Mapping):
+                raise ValidationError(
+                    f"rebate_tiers must be a mapping, got {type(self.rebate_tiers).__name__}"
+                )
+            for venue, steps in self.rebate_tiers.items():
+                name = _venue_name(venue)
+                if name in credited:
+                    raise ValidationError(
+                        f"venue {name!r} has both a flat rebate and rebate tiers; "
+                        "give it one or the other"
+                    )
+                rebate_tiered[name] = _check_tiers(name, steps)
         swapped: frozenset[str] = frozenset()
         if self.inverted is not None:
             if isinstance(self.inverted, str | bytes) or not isinstance(self.inverted, Collection):
@@ -179,13 +200,14 @@ class FeeSchedule:
                     f"inverted must be a collection of venue names, got {self.inverted!r}"
                 )
             swapped = frozenset(_venue_name(venue) for venue in self.inverted)
-            unpaid = sorted(swapped - set(credited))
+            unpaid = sorted(swapped - set(credited) - set(rebate_tiered))
             if unpaid:
                 raise ValidationError(
                     f"inverted venue(s) {unpaid} have no rebate; an inverted venue pays the "
-                    "taker, so it needs a rate in rebates"
+                    "taker, so it needs a rate in rebates or rebate_tiers"
                 )
         object.__setattr__(self, "inverted", swapped)
+        object.__setattr__(self, "rebate_tiers", MappingProxyType(rebate_tiered))
         object.__setattr__(self, "venues", MappingProxyType(checked))
         object.__setattr__(self, "tiers", MappingProxyType(tiered))
         object.__setattr__(self, "rebates", MappingProxyType(credited))
@@ -199,13 +221,21 @@ class FeeSchedule:
                 tuple(sorted((venue, tuple(steps)) for venue, steps in tiers.items())),
                 tuple(sorted((self.rebates or {}).items())),
                 tuple(sorted(self.inverted or ())),
+                tuple(
+                    sorted(
+                        (venue, tuple(steps)) for venue, steps in (self.rebate_tiers or {}).items()
+                    )
+                ),
             )
         )
 
     @property
     def tiered(self) -> bool:
-        """Whether any venue's rate depends on the volume traded there."""
-        return bool(self.tiers)
+        """Whether any venue's fee or rebate depends on the volume traded there."""
+        return bool(self.tiers) or bool(self.rebate_tiers)
+
+    def _tiered_venues(self) -> set[str]:
+        return {*(self.tiers or {}), *(self.rebate_tiers or {})}
 
     def per_share(self, venue: str | None, volume: float | None = None) -> float:
         """The fee charged on one share executed at ``venue``.
@@ -222,16 +252,7 @@ class FeeSchedule:
                 raise ValidationError(
                     f"venue {venue!r} is tiered, and its rate needs the volume traded there"
                 )
-            if not math.isfinite(volume) or volume < 0.0:
-                raise ValidationError(
-                    f"the volume at {venue!r} must be a finite non-negative share count, "
-                    f"got {volume!r}"
-                )
-            rate = tiers[venue][0].per_share
-            for step in tiers[venue]:
-                if volume >= step.threshold:
-                    rate = step.per_share
-            return rate
+            return _tier_rate(venue, tiers[venue], volume)
         if self.default is not None:
             return self.default
         if venue is None:
@@ -243,9 +264,8 @@ class FeeSchedule:
         )
 
     def venue_volumes(self, orders: Iterable[Order]) -> dict[str, float]:
-        """Shares executed at each tiered venue across ``orders``."""
-        tiers = self.tiers or {}
-        volumes = dict.fromkeys(tiers, 0.0)
+        """Shares executed at each venue with fee or rebate tiers across ``orders``."""
+        volumes = dict.fromkeys(sorted(self._tiered_venues()), 0.0)
         for order in orders:
             for fill in order.fills:
                 if fill.venue in volumes:
@@ -254,7 +274,7 @@ class FeeSchedule:
 
     def rewarded(self, venue: str) -> Liquidity | None:
         """The side of the book ``venue`` pays a rebate to, or ``None`` if it pays none."""
-        if venue not in (self.rebates or {}):
+        if venue not in (self.rebates or {}) and venue not in (self.rebate_tiers or {}):
             return None
         return Liquidity.REMOVED if venue in (self.inverted or ()) else Liquidity.ADDED
 
@@ -281,12 +301,34 @@ class FeeSchedule:
         volume = None if volumes is None or fill.venue is None else volumes.get(fill.venue)
         return self.per_share(fill.venue, volume) * fill.quantity
 
-    def fill_rebate(self, fill: Fill) -> float:
-        """The rebate one fill earns: its quantity at its venue's rebate, if on the side paid."""
+    def rebate_per_share(self, venue: str, volume: float | None = None) -> float:
+        """The rebate one share earns at ``venue``, on the side the venue pays.
+
+        ``volume`` is the shares traded at the venue over the billing period,
+        read only for tiered rebates, which refuse to be priced without it.
+        """
+        rebates = self.rebates or {}
+        if venue in rebates:
+            return rebates[venue]
+        steps = (self.rebate_tiers or {}).get(venue)
+        if steps is None:
+            return 0.0
+        if volume is None:
+            raise ValidationError(
+                f"venue {venue!r} has rebate tiers, and its rebate needs the volume traded there"
+            )
+        return _tier_rate(venue, steps, volume)
+
+    def fill_rebate(self, fill: Fill, volumes: Mapping[str, float] | None = None) -> float:
+        """The rebate one fill earns: its quantity at its venue's rebate, if on the side paid.
+
+        ``volumes`` supplies the billing period's shares at each tiered venue.
+        """
         if not self._earns_rebate(fill):
             return 0.0
         assert fill.venue is not None
-        return (self.rebates or {})[fill.venue] * fill.quantity
+        volume = None if volumes is None else volumes.get(fill.venue)
+        return self.rebate_per_share(fill.venue, volume) * fill.quantity
 
     def order_fees(
         self, order: Order, order_id: str = "", volumes: Mapping[str, float] | None = None
@@ -304,19 +346,34 @@ class FeeSchedule:
                 raise ValidationError(f"{_label(order_id)}, fill {index}: {error}") from None
         return total
 
-    def order_rebates(self, order: Order, order_id: str = "") -> float:
+    def order_rebates(
+        self, order: Order, order_id: str = "", volumes: Mapping[str, float] | None = None
+    ) -> float:
         """The total rebate the schedule credits on an order's fills.
 
-        ``order_id`` only labels the error when a fill at a rebate venue does
-        not say which side of the book it was on.
+        ``order_id`` only labels the error when a fill cannot be credited, and
+        ``volumes`` is passed through to :meth:`fill_rebate`.
         """
         total = 0.0
         for index, fill in enumerate(order.fills):
             try:
-                total += self.fill_rebate(fill)
+                total += self.fill_rebate(fill, volumes)
             except ValidationError as error:
                 raise ValidationError(f"{_label(order_id)}, fill {index}: {error}") from None
         return total
+
+
+def _tier_rate(venue: str, steps: Sequence[Tier], volume: float) -> float:
+    """The rate of the tier ``volume`` reached, which applies to every share."""
+    if not math.isfinite(volume) or volume < 0.0:
+        raise ValidationError(
+            f"the volume at {venue!r} must be a finite non-negative share count, got {volume!r}"
+        )
+    rate = steps[0].per_share
+    for step in steps:
+        if volume >= step.threshold:
+            rate = step.per_share
+    return rate
 
 
 def _label(order_id: str) -> str:

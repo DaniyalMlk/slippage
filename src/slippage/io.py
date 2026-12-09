@@ -241,18 +241,39 @@ def write_bars(series: Mapping[str, BarSeries], path: str | Path) -> None:
                 writer.writerow(row)
 
 
+def _load_tiers(file: Path, document: dict[str, object], key: str) -> dict[str, list[Tier]]:
+    """One of the schedule's tier tables: venue to a list of [threshold, rate] pairs."""
+    table = document.get(key, {})
+    if not isinstance(table, dict):
+        raise InputError(f"{file}: '{key}' must be an object mapping venue to a list of tiers")
+    tiers: dict[str, list[Tier]] = {}
+    for venue, steps in table.items():
+        if not isinstance(steps, list):
+            raise InputError(f"{file}: the {key} at {venue!r} must be a list")
+        tiers[venue] = []
+        for step in steps:
+            if not isinstance(step, list) or len(step) != 2:
+                raise InputError(
+                    f"{file}: a tier in {key} at {venue!r} is a [threshold, rate] pair, "
+                    f"got {step!r}"
+                )
+            tiers[venue].append(Tier(step[0], step[1]))
+    return tiers
+
+
 def load_fee_schedule(path: str | Path) -> FeeSchedule:
     """Read a fee schedule from JSON.
 
     The document is ``{"venues": {name: rate}, "tiers": {name: [[threshold,
-    rate], ...]}, "default": rate, "rebates": {name: rate}, "inverted":
-    [name, ...]}``, every key optional. A tier is a pair: the shares at the
-    venue from which it applies, and its per-share fee. A rebate is paid per
-    share for liquidity added at the venue, in place of its fee, or for
-    liquidity removed at a venue listed in ``inverted``. Without a
-    ``default`` a fill at an unlisted venue is refused when the schedule is
-    applied. Any other key is refused here, so a misspelt ``"defualt"`` cannot
-    silently leave the schedule without one.
+    rate], ...]}, "default": rate, "rebates": {name: rate}, "rebate_tiers":
+    {name: [[threshold, rate], ...]}, "inverted": [name, ...]}``, every key
+    optional. A tier is a pair: the shares at the venue from which it applies,
+    and its per-share fee or rebate. A rebate is paid per share for liquidity
+    added at the venue, in place of its fee, or for liquidity removed at a
+    venue listed in ``inverted``. Without a ``default`` a fill at an unlisted
+    venue is refused when the schedule is applied. Any other key is refused
+    here, so a misspelt ``"defualt"`` cannot silently leave the schedule
+    without one.
     """
     file = Path(path)
     try:
@@ -261,11 +282,12 @@ def load_fee_schedule(path: str | Path) -> FeeSchedule:
         raise InputError(f"{file}: not valid JSON: {error.msg} at line {error.lineno}") from None
     if not isinstance(document, dict):
         raise InputError(f"{file}: a fee schedule is a JSON object, got {type(document).__name__}")
-    unknown = sorted(set(document) - {"venues", "tiers", "default", "rebates", "inverted"})
+    known = {"venues", "tiers", "default", "rebates", "rebate_tiers", "inverted"}
+    unknown = sorted(set(document) - known)
     if unknown:
         raise InputError(
             f"{file}: unknown key(s) {unknown}; expected 'venues', 'tiers', 'default', "
-            "'rebates' and 'inverted'"
+            "'rebates', 'rebate_tiers' and 'inverted'"
         )
     venues = document.get("venues", {})
     if not isinstance(venues, dict):
@@ -276,27 +298,16 @@ def load_fee_schedule(path: str | Path) -> FeeSchedule:
     inverted = document.get("inverted")
     if inverted is not None and not isinstance(inverted, list):
         raise InputError(f"{file}: 'inverted' must be a list of venue names")
-    tiers_document = document.get("tiers", {})
-    if not isinstance(tiers_document, dict):
-        raise InputError(f"{file}: 'tiers' must be an object mapping venue to a list of tiers")
-    tiers: dict[str, list[Tier]] = {}
     try:
-        for venue, steps in tiers_document.items():
-            if not isinstance(steps, list):
-                raise InputError(f"{file}: the tiers at {venue!r} must be a list")
-            tiers[venue] = []
-            for step in steps:
-                if not isinstance(step, list) or len(step) != 2:
-                    raise InputError(
-                        f"{file}: a tier at {venue!r} is a [threshold, rate] pair, got {step!r}"
-                    )
-                tiers[venue].append(Tier(step[0], step[1]))
+        tiers = _load_tiers(file, document, "tiers")
+        rebate_tiers = _load_tiers(file, document, "rebate_tiers")
         return FeeSchedule(
             venues,
             default=document.get("default"),
             tiers=tiers or None,
             rebates=rebates,
             inverted=inverted,
+            rebate_tiers=rebate_tiers or None,
         )
     except ValidationError as error:
         raise InputError(f"{file}: {error}") from None
