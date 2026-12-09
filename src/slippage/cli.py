@@ -191,7 +191,8 @@ def build_parser() -> argparse.ArgumentParser:
         help='a JSON file of per-share fees by venue, {"venues": {...}, "default": ...}; '
         "each fill is charged at the rate of the venue it traded on, and a venue with "
         '"tiers" at the tier its volume reached; "rebates" credits a fill that added '
-        "liquidity there (the fills file's liquidity column) in place of the fee",
+        "liquidity there (the fills file's liquidity column) in place of the fee, or one "
+        'that removed it at a venue listed in "inverted"',
     )
     tca.add_argument(
         "--fee-volume",

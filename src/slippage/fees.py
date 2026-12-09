@@ -34,12 +34,19 @@ removed liquidity pays the fee as before. A fill at a rebate venue that does
 not say which it did is refused rather than guessed, for the reason an
 unlisted venue is: either guess moves the book's explicit cost by the fee plus
 the rebate on that fill, and nothing in the report would show it.
+
+**An inverted venue swaps the two sides.** Some venues pay the taker and charge
+the maker, to draw marketable flow away from the maker-taker venues. A venue
+named in ``inverted`` credits its rebate to a fill that removed liquidity and
+charges its fee to one that added it. It must have a rebate: an inverted venue
+with nothing to pay the taker is an ordinary venue, and naming it would
+change nothing except the reader's understanding of the schedule.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
 from types import MappingProxyType
@@ -125,13 +132,16 @@ class FeeSchedule:
     leave it ``None`` to have such a fill refused instead. ``rebates`` maps a
     venue to the per-share rebate a fill there earns by adding liquidity, in
     place of the fee; a venue may have a rebate whether its fee is flat, tiered
-    or the default.
+    or the default. ``inverted`` names the venues whose rebate goes to
+    liquidity removed and whose fee is charged on liquidity added; each must
+    have a rebate.
     """
 
     venues: Mapping[str, float]
     default: float | None = None
     tiers: Mapping[str, Sequence[Tier]] | None = None
     rebates: Mapping[str, float] | None = None
+    inverted: Collection[str] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.venues, Mapping):
@@ -162,6 +172,20 @@ class FeeSchedule:
                 )
             for venue, value in self.rebates.items():
                 credited[_venue_name(venue)] = _rate(f"the rebate at {venue!r}", value)
+        swapped: frozenset[str] = frozenset()
+        if self.inverted is not None:
+            if isinstance(self.inverted, str | bytes) or not isinstance(self.inverted, Collection):
+                raise ValidationError(
+                    f"inverted must be a collection of venue names, got {self.inverted!r}"
+                )
+            swapped = frozenset(_venue_name(venue) for venue in self.inverted)
+            unpaid = sorted(swapped - set(credited))
+            if unpaid:
+                raise ValidationError(
+                    f"inverted venue(s) {unpaid} have no rebate; an inverted venue pays the "
+                    "taker, so it needs a rate in rebates"
+                )
+        object.__setattr__(self, "inverted", swapped)
         object.__setattr__(self, "venues", MappingProxyType(checked))
         object.__setattr__(self, "tiers", MappingProxyType(tiered))
         object.__setattr__(self, "rebates", MappingProxyType(credited))
@@ -174,6 +198,7 @@ class FeeSchedule:
                 self.default,
                 tuple(sorted((venue, tuple(steps)) for venue, steps in tiers.items())),
                 tuple(sorted((self.rebates or {}).items())),
+                tuple(sorted(self.inverted or ())),
             )
         )
 
@@ -227,17 +252,23 @@ class FeeSchedule:
                     volumes[fill.venue] += fill.quantity
         return volumes
 
+    def rewarded(self, venue: str) -> Liquidity | None:
+        """The side of the book ``venue`` pays a rebate to, or ``None`` if it pays none."""
+        if venue not in (self.rebates or {}):
+            return None
+        return Liquidity.REMOVED if venue in (self.inverted or ()) else Liquidity.ADDED
+
     def _earns_rebate(self, fill: Fill) -> bool:
-        """Whether ``fill`` is at a rebate venue and added liquidity there."""
-        rebates = self.rebates or {}
-        if fill.venue is None or fill.venue not in rebates:
+        """Whether ``fill`` is at a rebate venue, on the side the venue pays."""
+        side = None if fill.venue is None else self.rewarded(fill.venue)
+        if side is None:
             return False
         if fill.liquidity is None:
             raise ValidationError(
-                f"venue {fill.venue!r} pays a rebate for liquidity added, and the fill does "
-                "not say whether it added liquidity or removed it"
+                f"venue {fill.venue!r} pays a rebate for liquidity {side.value}, and the fill "
+                "does not say whether it added liquidity or removed it"
             )
-        return fill.liquidity is Liquidity.ADDED
+        return fill.liquidity is side
 
     def fill_fee(self, fill: Fill, volumes: Mapping[str, float] | None = None) -> float:
         """The fee on one fill: its quantity at its venue's rate.
@@ -251,7 +282,7 @@ class FeeSchedule:
         return self.per_share(fill.venue, volume) * fill.quantity
 
     def fill_rebate(self, fill: Fill) -> float:
-        """The rebate one fill earns: its quantity at its venue's rebate, if it added liquidity."""
+        """The rebate one fill earns: its quantity at its venue's rebate, if on the side paid."""
         if not self._earns_rebate(fill):
             return 0.0
         assert fill.venue is not None
