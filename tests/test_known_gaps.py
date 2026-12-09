@@ -75,13 +75,13 @@ def an_order(**kwargs: object) -> Order:
 # --- one predicate per line of the list ----------------------------------- #
 
 
-def scheduled_rebates_are_flat_and_go_to_the_maker() -> None:
-    """A schedule credits one rate per venue, and only to liquidity added.
+def scheduled_rebates_are_flat() -> None:
+    """A schedule credits one rebate rate per venue, whatever the volume.
 
     Two earlier versions of this line were closed by features arriving under
     names their predicates did not search for. So this one calls the schedule
-    to show both halves of the gap, and pins its parameters: a rebate tier or a
-    taker rebate added under any name fails it.
+    to show the gap, and pins its parameters: a rebate tier added under any
+    name fails it.
     """
     when = datetime(2024, 1, 2, 9, 32)
     schedule = FeeSchedule({"X": 0.003}, rebates={"X": 0.002})
@@ -90,16 +90,19 @@ def scheduled_rebates_are_flat_and_go_to_the_maker() -> None:
         "default",
         "tiers",
         "rebates",
+        "inverted",
     }
+    assert set(inspect.signature(FeeSchedule.fill_rebate).parameters) == {"self", "fill"}
 
-    # Liquidity added earns the rebate in place of the fee...
-    maker = Fill(timestamp=when, quantity=100.0, price=10.0, venue="X", liquidity=Liquidity.ADDED)
-    assert schedule.fill_rebate(maker) == pytest.approx(0.2, abs=0.0)
-    # ...and liquidity removed pays the fee. An inverted venue, which pays the
-    # taker and charges the maker, has no way to be written down.
-    taker = Fill(timestamp=when, quantity=100.0, price=10.0, venue="X", liquidity=Liquidity.REMOVED)
-    assert schedule.fill_rebate(taker) == 0.0
-    assert schedule.fill_fee(taker) == pytest.approx(0.3, abs=0.0)
+    # The rebate on a fill is its quantity at one rate, however much the
+    # venue has traded: a hundred shares earn the same per share as a million.
+    small = Fill(timestamp=when, quantity=100.0, price=10.0, venue="X", liquidity=Liquidity.ADDED)
+    large = Fill(
+        timestamp=when, quantity=1_000_000.0, price=10.0, venue="X", liquidity=Liquidity.ADDED
+    )
+    assert schedule.fill_rebate(small) / small.quantity == schedule.fill_rebate(large) / (
+        large.quantity
+    )
 
     # A rebate is one number per venue; tiers of them are refused.
     with pytest.raises(ValidationError):
@@ -153,10 +156,7 @@ def fill_probability_is_a_barrier_not_a_queue() -> None:
 #: true. The text is the line's leading sentence, bold in the document, which is
 #: what a reader scanning the list actually takes in.
 GAPS: tuple[tuple[str, Callable[[], None]], ...] = (
-    (
-        "A schedule's rebates are flat and go to the maker.",
-        scheduled_rebates_are_flat_and_go_to_the_maker,
-    ),
+    ("A schedule's rebates are flat.", scheduled_rebates_are_flat),
     ("There is no auction price.", there_is_no_auction_price),
     ("One currency.", there_is_one_currency),
     ("No quote or tick data.", there_is_no_quote_or_tick_data),

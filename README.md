@@ -95,7 +95,7 @@ range and not the other.
 python examples/evidence.py     # all six, non-zero if a figure moves
 ```
 
-Behind them: 1205 tests on Python 3.10 through 3.13, including
+Behind them: 1403 tests on Python 3.10 through 3.13, including
 Hypothesis-generated cap and floor combinations and infeasible ones.
 
 ## Install
@@ -187,10 +187,16 @@ charges one that removed it as before; which it was comes from the fills
 file's optional `liquidity` column (`added` or `removed`, or the exchange
 indicators `A` and `R`). A fill at a rebate venue with no flag is refused
 rather than guessed, since either guess moves the book by the fee plus the
-rebate on that fill. A rebate the schedule cannot express, such as an
-inverted venue's, goes on the fill as its `rebate` instead, and a fill that
-carries its own rebate where the schedule would credit one is refused rather
-than counted twice. The credit is the report's `rebates` component, so
+rebate on that fill. An inverted venue pays the taker and charges the maker,
+and `"inverted": ["BATY"]` says so: a fill that removed liquidity there earns
+the venue's rebate and one that added it pays the fee. An inverted venue
+must have a rebate, since without one it is an ordinary venue. Reading one as
+maker-taker is not a rounding error: on the four-fill order in
+`tests/test_inverted_venues.py` it overstates the book's cost by 0.99 on fees
+and rebates of 2.04 and 2.90. A rebate the schedule cannot express, such as a
+tiered one, goes on the fill as its `rebate` instead, and a fill that carries
+its own rebate where the schedule would credit one is refused rather than
+counted twice. The credit is the report's `rebates` component, so
 `explicit` can come out negative on a book that mostly made liquidity.
 
 ```bash
@@ -1769,11 +1775,10 @@ from adapting. The list below is the other thing: what is simply not here.
 point or asserting the shape of a public type. A line that stops being true
 fails, and so does a line that stops being here.
 
-- **A schedule's rebates are flat and go to the maker.**
-  `FeeSchedule(rebates=...)` credits one per-share rate per venue to fills that
-  added liquidity, in place of the fee. Rebate tiers cannot be written down,
-  and neither can an inverted venue, which pays the taker and charges the
-  maker; a rebate from either has to be recorded on the fill, as `Fill.rebate`.
+- **A schedule's rebates are flat.** `FeeSchedule(rebates=...)` credits one
+  per-share rate per venue, in place of the fee, to the side of the book the
+  venue pays. Rebate tiers cannot be written down; a tiered rebate has to be
+  recorded on the fill, as `Fill.rebate`.
 - **There is no auction price.** `Benchmark.OPEN` and `Benchmark.CLOSE` read a
   bar's open and close, so a market-on-close order is scored against the
   continuous close rather than the closing print.
