@@ -42,7 +42,6 @@ from slippage import (
     Tier,
     build_report,
 )
-from slippage.exceptions import ValidationError
 
 README = Path(__file__).resolve().parent.parent / "README.md"
 
@@ -75,38 +74,34 @@ def an_order(**kwargs: object) -> Order:
 # --- one predicate per line of the list ----------------------------------- #
 
 
-def scheduled_rebates_are_flat() -> None:
-    """A schedule credits one rebate rate per venue, whatever the volume.
+def tiers_read_total_volume() -> None:
+    """A tier is reached by every share at the venue, whichever side it was on.
 
-    Two earlier versions of this line were closed by features arriving under
-    names their predicates did not search for. So this one calls the schedule
-    to show the gap, and pins its parameters: a rebate tier added under any
-    name fails it.
+    Called rather than searched: a book whose volume at the venue is almost
+    all liquidity removed still lifts its one added fill into the top rebate
+    tier, which a tier keyed on added volume would not. The parameters of the
+    schedule and the fields of a tier are pinned as well, so a basis for the
+    threshold arriving under any name breaks this.
     """
     when = datetime(2024, 1, 2, 9, 32)
-    schedule = FeeSchedule({"X": 0.003}, rebates={"X": 0.002})
+    schedule = FeeSchedule(
+        {"X": 0.003},
+        rebate_tiers={"X": [Tier(threshold=0.0, per_share=0.001), Tier(1_000.0, 0.002)]},
+    )
+    taken = Fill(timestamp=when, quantity=990.0, price=10.0, venue="X", liquidity=Liquidity.REMOVED)
+    made = Fill(timestamp=when, quantity=10.0, price=10.0, venue="X", liquidity=Liquidity.ADDED)
+    volumes = schedule.venue_volumes([an_order(quantity=1_000.0, fills=(taken, made))])
+    assert volumes == {"X": 1_000.0}
+    assert schedule.fill_rebate(made, volumes) == pytest.approx(0.02, rel=1e-12, abs=0.0)
     assert set(inspect.signature(FeeSchedule).parameters) == {
         "venues",
         "default",
         "tiers",
         "rebates",
         "inverted",
+        "rebate_tiers",
     }
-    assert set(inspect.signature(FeeSchedule.fill_rebate).parameters) == {"self", "fill"}
-
-    # The rebate on a fill is its quantity at one rate, however much the
-    # venue has traded: a hundred shares earn the same per share as a million.
-    small = Fill(timestamp=when, quantity=100.0, price=10.0, venue="X", liquidity=Liquidity.ADDED)
-    large = Fill(
-        timestamp=when, quantity=1_000_000.0, price=10.0, venue="X", liquidity=Liquidity.ADDED
-    )
-    assert schedule.fill_rebate(small) / small.quantity == schedule.fill_rebate(large) / (
-        large.quantity
-    )
-
-    # A rebate is one number per venue; tiers of them are refused.
-    with pytest.raises(ValidationError):
-        FeeSchedule({"X": 0.003}, rebates={"X": [Tier(threshold=0.0, per_share=0.002)]})  # type: ignore[dict-item]
+    assert field_names(Tier) == {"threshold", "per_share"}
 
 
 def there_is_no_auction_price() -> None:
@@ -156,7 +151,7 @@ def fill_probability_is_a_barrier_not_a_queue() -> None:
 #: true. The text is the line's leading sentence, bold in the document, which is
 #: what a reader scanning the list actually takes in.
 GAPS: tuple[tuple[str, Callable[[], None]], ...] = (
-    ("A schedule's rebates are flat.", scheduled_rebates_are_flat),
+    ("Tiers are read against a venue's total volume.", tiers_read_total_volume),
     ("There is no auction price.", there_is_no_auction_price),
     ("One currency.", there_is_one_currency),
     ("No quote or tick data.", there_is_no_quote_or_tick_data),

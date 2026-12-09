@@ -1775,10 +1775,11 @@ from adapting. The list below is the other thing: what is simply not here.
 point or asserting the shape of a public type. A line that stops being true
 fails, and so does a line that stops being here.
 
-- **A schedule's rebates are flat.** `FeeSchedule(rebates=...)` credits one
-  per-share rate per venue, in place of the fee, to the side of the book the
-  venue pays. Rebate tiers cannot be written down; a tiered rebate has to be
-  recorded on the fill, as `Fill.rebate`.
+- **Tiers are read against a venue's total volume.** A fee or rebate tier is
+  reached by every share traded at the venue over the period, on either side
+  of the book. Many venues key their rebate tiers on liquidity added alone, or
+  on a share of consolidated volume, and neither can be written down; such a
+  rebate has to be recorded on the fill, as `Fill.rebate`.
 - **There is no auction price.** `Benchmark.OPEN` and `Benchmark.CLOSE` read a
   bar's open and close, so a market-on-close order is scored against the
   continuous close rather than the closing print.
