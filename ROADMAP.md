@@ -1410,3 +1410,24 @@ every fill's venue.
       end to end on a hand-worked order: fees 2.50, rebates 2.40
 - [x] The known-gaps line narrowed to rebate tiers and inverted venues, its
       predicate calling the schedule and pinning its parameters
+
+## Phase 37 — Inverted venues
+
+Phase 36's schedule credited a rebate only to liquidity added. An inverted
+venue pays the taker and charges the maker, so its rebate could not be
+written down, and pricing one as maker-taker charges every fill there on the
+wrong side.
+
+- [x] `FeeSchedule(inverted=...)`: a listed venue credits its rebate to a fill
+      that removed liquidity and charges its fee to one that added it; a
+      bare string refused rather than read as four venues, and an inverted
+      venue with no rebate refused
+- [x] `FeeSchedule.rewarded(venue)`, the side a venue pays, which the
+      unflagged-fill message now names
+- [x] Inverting a venue is shown to be flipping every fill there, fee and
+      rebate both, on either side of the book
+- [x] `"inverted"` in the JSON schedule and on `tca --fee-schedule`, end to
+      end on a hand-worked order: fees 2.04, rebates 2.90, and the same book
+      read as maker-taker overstated by 0.99
+- [x] The known-gaps line narrowed to rebate tiers, its predicate pinning the
+      new parameter
