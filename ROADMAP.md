@@ -1431,3 +1431,26 @@ wrong side.
       read as maker-taker overstated by 0.99
 - [x] The known-gaps line narrowed to rebate tiers, its predicate pinning the
       new parameter
+
+## Phase 38 — Rebate tiers
+
+After phase 37 a schedule could pay either side of the book, but only one
+rebate rate per venue, while the fee beside it could already be tiered.
+
+- [x] `FeeSchedule(rebate_tiers=...)`: `Tier` steps of rebate, read against the
+      period's shares at the venue and applying to every share, as fee tiers
+      are; a venue's rebate flat or tiered and not both, and an inverted venue
+      allowed either
+- [x] `rebate_per_share`, and `fill_rebate` / `order_rebates` taking the
+      billing volumes; a tiered rebate priced without one is refused and named
+- [x] `venue_volumes` and `billing_volumes` cover rebate-tiered venues, so a
+      supplied period volume must name them too
+- [x] `build_report` passes the volumes to the double-counting check as well
+      as to the credit; without them a fill recording its own rebate at a
+      tiered venue failed with a message about volume
+- [x] `"rebate_tiers"` in the JSON schedule, sharing one tier parser with
+      `"tiers"`, and on `tca --fee-schedule` with `--fee-volume`, end to end on
+      a hand-worked order: rebates 4.08 at the book's own volume, 4.44 at a
+      supplied one, and 1.08 lost to one share short of a threshold
+- [x] The known-gaps line replaced by what remains: a tier is reached by all
+      of a venue's volume, never by liquidity added alone

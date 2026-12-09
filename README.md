@@ -95,7 +95,7 @@ range and not the other.
 python examples/evidence.py     # all six, non-zero if a figure moves
 ```
 
-Behind them: 1403 tests on Python 3.10 through 3.13, including
+Behind them: 1425 tests on Python 3.10 through 3.13, including
 Hypothesis-generated cap and floor combinations and infeasible ones.
 
 ## Install
@@ -193,10 +193,16 @@ the venue's rebate and one that added it pays the fee. An inverted venue
 must have a rebate, since without one it is an ordinary venue. Reading one as
 maker-taker is not a rounding error: on the four-fill order in
 `tests/test_inverted_venues.py` it overstates the book's cost by 0.99 on fees
-and rebates of 2.04 and 2.90. A rebate the schedule cannot express, such as a
-tiered one, goes on the fill as its `rebate` instead, and a fill that carries
-its own rebate where the schedule would credit one is refused rather than
-counted twice. The credit is the report's `rebates` component, so
+and rebates of 2.04 and 2.90. A rebate can be tiered as a fee can:
+`"rebate_tiers": {"XNAS": [[0, 0.0020], [1600, 0.0029]]}` pays every share
+added there at the rate of the tier the period's volume reached, read against
+the same volume as the fee tiers and moved by the same `--fee-volume`. One
+share short of a threshold costs the whole venue's rebate the difference: on
+the order in `tests/test_rebate_tiers.py`, 1,599 shares at XNAS instead of
+1,600 cuts the rebates by 1.08. A rebate the schedule cannot express, such as
+one tiered on liquidity added alone, goes on the fill as its `rebate` instead,
+and a fill that carries its own rebate where the schedule would credit one is
+refused rather than counted twice. The credit is the report's `rebates` component, so
 `explicit` can come out negative on a book that mostly made liquidity.
 
 ```bash
@@ -1775,10 +1781,11 @@ from adapting. The list below is the other thing: what is simply not here.
 point or asserting the shape of a public type. A line that stops being true
 fails, and so does a line that stops being here.
 
-- **A schedule's rebates are flat.** `FeeSchedule(rebates=...)` credits one
-  per-share rate per venue, in place of the fee, to the side of the book the
-  venue pays. Rebate tiers cannot be written down; a tiered rebate has to be
-  recorded on the fill, as `Fill.rebate`.
+- **Tiers are read against a venue's total volume.** A fee or rebate tier is
+  reached by every share traded at the venue over the period, on either side
+  of the book. Many venues key their rebate tiers on liquidity added alone, or
+  on a share of consolidated volume, and neither can be written down; such a
+  rebate has to be recorded on the fill, as `Fill.rebate`.
 - **There is no auction price.** `Benchmark.OPEN` and `Benchmark.CLOSE` read a
   bar's open and close, so a market-on-close order is scored against the
   continuous close rather than the closing print.

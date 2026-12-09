@@ -192,15 +192,17 @@ def build_parser() -> argparse.ArgumentParser:
         "each fill is charged at the rate of the venue it traded on, and a venue with "
         '"tiers" at the tier its volume reached; "rebates" credits a fill that added '
         "liquidity there (the fills file's liquidity column) in place of the fee, or one "
-        'that removed it at a venue listed in "inverted"',
+        'that removed it at a venue listed in "inverted"; "rebate_tiers" tiers a rebate '
+        "as a fee is tiered",
     )
     tca.add_argument(
         "--fee-volume",
         action="append",
         default=None,
         metavar="VENUE=SHARES",
-        help="the billing period's shares at a tiered venue, when the book is not the whole "
-        "period; repeat for each tiered venue. Without it the book's own shares decide the tier",
+        help="the billing period's shares at a venue with fee or rebate tiers, when the book "
+        "is not the whole period; repeat for each such venue. Without it the book's own "
+        "shares decide the tier",
     )
     tca.add_argument(
         "--delay-basis",
